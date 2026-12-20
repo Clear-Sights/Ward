@@ -534,8 +534,6 @@ def _host_key_policy_node_match(node: ast.AST) -> Optional[str]:
     policy = node.args[0] if node.args else next(
         (kw.value for kw in node.keywords if kw.arg == "policy"), None
     )
-    if policy is None:
-        return None
     policy_name = _policy_ref_name(policy)
     if policy_name in _WEAK_POLICIES:
         return f"set_missing_host_key_policy({policy_name})"
