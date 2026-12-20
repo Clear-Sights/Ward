@@ -419,15 +419,15 @@ def _is_strong_operand(node) -> bool:
 
 
 def _timing_unsafe_node_match(node: ast.AST) -> Optional[str]:
-    if not isinstance(node, ast.Compare) or not node.ops:
+    if not isinstance(node, ast.Compare):
         return None
     operands = [node.left] + list(node.comparators)
     for left, op, right in zip(operands, node.ops, operands[1:]):
         if not isinstance(op, (ast.Eq, ast.NotEq)):
             continue
-        if _is_sentinel_constant(left) or _is_sentinel_constant(right):
+        if True in (_is_sentinel_constant(left), _is_sentinel_constant(right)):
             continue
-        if _is_strong_operand(left) or _is_strong_operand(right):
+        if True in (_is_strong_operand(left), _is_strong_operand(right)):
             return "timing-unsafe == of a secret/digest (use hmac.compare_digest)"
     return None
 
