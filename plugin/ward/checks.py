@@ -363,26 +363,16 @@ def _ast_introduced_check(node_match: Callable[[ast.AST], Optional[str]]) -> Cal
             tree, off = _parse_introduced(content)
             if tree is None:
                 continue
-            exempt = None
             for node in ast.walk(tree):
                 label = node_match(node)
                 if label:
                     line_no = max(1, getattr(node, "lineno", 1) - off)
-                    if exempt is None:
-                        # Deferred to the first MATCHING node, not hoisted above the walk. This
-                        # is the only consumer, `_allow_lines` costs a full pure-Python tokenize
-                        # pass over the payload (measured 10.5 ms on an 853-line file), and SEVEN
-                        # checks share this scaffold -- so computing it up front spent ~74 ms of a
-                        # 156 ms event tokenizing the same text seven times, and in the common
-                        # no-match case not one of the seven results was ever read. (`_allow_lines`
-                        # is memoized too, so the seven no longer repeat it either; the deferral is
-                        # what keeps the no-match case from paying for it at all.) `_allow_lines`
-                        # is pure, so deferring it cannot change which lines come back exempt.
-                        exempt = _allow_lines(content)
+                    # `_allow_lines` is pure and memoized, so asking only on a match costs nothing
+                    # extra and cannot change which lines come back exempt.
                     # `continue`, never `return None`: one annotated line is one exemption. Stopping
                     # here would let a single legitimate marker carry every other unsafe line in the
                     # same write, which is the chunk-wide bypass this function was rewritten to close.
-                    if line_no in exempt:
+                    if line_no in _allow_lines(content):
                         continue
                     return f"{label} at line {line_no}"
         return None
