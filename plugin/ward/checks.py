@@ -614,17 +614,15 @@ def _is_ambiguous_security_keyword_fragment(tree: ast.AST) -> bool:
     ``requests.get(..., verify=False)``.  The latter is confirmed dangerous, so treating this
     ambiguous, security-sensitive fragment as clean is an input-evaluation failure, not a pass.
     """
-    if not isinstance(tree, ast.Module) or len(tree.body) != 1:
-        return False
-    statement = tree.body[0]
-    targets, value = assignment_parts(statement)
-    if len(targets) != 1 or not isinstance(targets[0], ast.Name):
-        return False
-    keyword = targets[0].id
-    if keyword in {"verify", "verify_signature"}:
-        return is_false_const(value)
-    if keyword == "cert_reqs":
-        return is_cert_none(value)
+    match tree:
+        case ast.Module(body=[
+            ast.Assign(targets=[ast.Name(id=keyword)], value=value)
+            | ast.AnnAssign(target=ast.Name(id=keyword), value=value)
+        ]):
+            if keyword in {"verify", "verify_signature"}:
+                return is_false_const(value)
+            if keyword == "cert_reqs":
+                return is_cert_none(value)
     return False
 
 

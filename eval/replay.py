@@ -91,7 +91,7 @@ _RULE_IN_REASON = re.compile(r"\b(ward\.[a-z0-9_]+)\b")
 
 def rules_named(reason: str | None) -> list[str]:
     """The rule ids a denial names. A fire nobody can attribute is a fire about nothing."""
-    return _RULE_IN_REASON.findall(reason or "")
+    return _RULE_IN_REASON.findall(str(reason))
 
 
 def fired(result: dict) -> str | None:
