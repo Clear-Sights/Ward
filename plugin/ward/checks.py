@@ -951,14 +951,12 @@ def _removed_contents(tool_input: dict) -> tuple[str, ...]:
         return tuple(edit.get("old_string", "") for edit in edits
                      if isinstance(edit, dict) and isinstance(edit.get("old_string"), str))
     if isinstance(tool_input.get("content"), str):
-        path = tool_input.get("file_path")
-        if isinstance(path, str) and path:
-            try:
-                target = Path(path)
-                if target.is_file() and target.stat().st_size <= _WRITE_PRIOR_READ_MAX:
-                    return (target.read_text(encoding="utf-8", errors="replace"),)
-            except OSError:
-                return ()
+        try:
+            target = Path(tool_input.get("file_path"))
+            if target.is_file() and target.stat().st_size <= _WRITE_PRIOR_READ_MAX:
+                return (target.read_text(encoding="utf-8", errors="replace"),)
+        except (OSError, TypeError):
+            return ()
     return ()
 
 
