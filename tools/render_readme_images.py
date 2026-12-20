@@ -75,9 +75,9 @@ def _themed_svg(svg_text: str, source: Path, *, dark: bool) -> str:
     return svg_text[:start] + replacement + svg_text[closing_brace + 1 :]
 
 
-def _wrapper(svg: Path, width: int, height: int, *, dark: bool) -> str:
+def _wrapper(svg: Path, width: int, height: int, *, theme: str) -> str:
     source = html.escape(svg.resolve().as_uri(), quote=True)
-    background = "#0d1117" if dark else "#ffffff"
+    background = {"dark": "#0d1117", "light": "#ffffff"}[theme]
     # The 2x factor is baked into the CSS size rather than passed as
     # --force-device-scale-factor: under --headless=new that flag scales the
     # content but not the capture viewport, clipping the bottom-right of every
@@ -208,7 +208,7 @@ def main() -> int:
                 )
                 wrapper = temporary_dir / f"{source.stem}-{theme}.html"
                 wrapper.write_text(
-                    _wrapper(themed_svg, width, height, dark=theme == "dark"),
+                    _wrapper(themed_svg, width, height, theme=theme),
                     encoding="utf-8",
                 )
 
