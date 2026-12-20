@@ -152,7 +152,7 @@ def _crop(path: Path, width: int, height: int) -> None:
     with Image.open(path) as image:
         if image.size == (width, height):
             return
-        if image.size[0] < width or image.size[1] < height:
+        if not all(map(int.__ge__, image.size, (width, height))):
             raise RuntimeError(
                 f"{path}: captured {image.size[0]}x{image.size[1]}, "
                 f"smaller than the target {width}x{height}"

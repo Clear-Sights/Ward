@@ -74,12 +74,11 @@ def _link_destination(text: str, start: int) -> str:
     destination ends at whitespace (a title may follow) or at the ``)`` that closes the link, and
     balanced parentheses inside it belong to it.  Resolving the destination rather than its
     title is the only relevant claim."""
-    i = start
-    while i < len(text) and text[i] in " \t":
-        i += 1
+    rest = text[start:]
+    i = start + len(rest) - len(rest.lstrip(" \t"))
+    head, sep, _ = text[i + 1:].partition(">")
     if text.startswith("<", i):
-        end = text.find(">", i)
-        return text[i + 1:end] if end != -1 else ""
+        return head if sep else ""
     depth, j = 0, i
     while j < len(text) and not text[j].isspace():
         if text[j] == "(":

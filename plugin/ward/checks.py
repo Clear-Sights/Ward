@@ -209,17 +209,14 @@ def callee_chain(call: ast.Call) -> str:
     intermediate Call so `requests.Session().get(...)` keeps the receiver token."""
     parts: list = []
     f = call.func
-    while True:
+    while isinstance(f, (ast.Attribute, ast.Call)):
         if isinstance(f, ast.Attribute):
             parts.append(f.attr)
             f = f.value
-        elif isinstance(f, ast.Call):
-            f = f.func
-        elif isinstance(f, ast.Name):
-            parts.append(f.id)
-            break
         else:
-            break
+            f = f.func
+    if isinstance(f, ast.Name):
+        parts.append(f.id)
     return ".".join(reversed(parts))
 
 
