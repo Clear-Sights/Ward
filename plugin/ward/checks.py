@@ -878,7 +878,7 @@ def _text_mutation_input(event: dict) -> Optional[dict]:
         return None
     # Both spellings of "which file", for the same reason the tool set above is a union: reading
     # only `file_path` let a NotebookEdit pass every other gate and then match no path at all.
-    path = _location_arg(ti, str(event.get("tool_name") or "")) or ""
+    path = str(_location_arg(ti, event["tool_name"]))
     if not _MUTATION_TEXT_SUFFIX_RX.search(path):
         return None
     return ti
