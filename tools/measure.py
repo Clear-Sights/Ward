@@ -39,8 +39,8 @@ def child_env() -> dict[str, str]:
     # the cells it stands down still run in full in the ordinary top-level suite, which is where
     # they are graded.
     env["WARD_MEASUREMENT_CHILD"] = "1"
-    inherited = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{PLUGIN}{os.pathsep}{inherited}" if inherited else str(PLUGIN)
+    joined = [str(PLUGIN), env.get("PYTHONPATH", "")]
+    env["PYTHONPATH"] = os.pathsep.join(joined).rstrip(os.pathsep)
     return env
 
 

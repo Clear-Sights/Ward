@@ -277,10 +277,10 @@ def _notebook_cell_sources(text: str, code_only: bool = False) -> tuple[str, ...
         if code_only and cell.get("cell_type") != "code":
             continue
         src = cell.get("source")
-        if isinstance(src, list):
+        if isinstance(src, (list, str)):
             src = "".join(part for part in src if isinstance(part, str))
-        if isinstance(src, str) and src:
-            out.append(src)
+            if src:
+                out.append(src)
     return tuple(out)
 
 
@@ -404,10 +404,9 @@ _DIGEST_METHODS = frozenset({"hexdigest", "digest"})
 
 
 def _is_sentinel_constant(node) -> bool:
-    if not isinstance(node, ast.Constant):
-        return False
-    v = node.value
-    return v is None or isinstance(v, bool) or v == 0 or v == "" or v == b""
+    return isinstance(node, ast.Constant) and (
+        node.value in (None, 0, "", b"") or isinstance(node.value, bool)
+    )
 
 
 def _is_strong_operand(node) -> bool:
