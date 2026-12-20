@@ -112,15 +112,11 @@ def read_stdin() -> tuple[str, int]:
     handler the ambient locale installed and puts it under this module's own control, where every
     surrogate it produces is scrubbed before the value is returned.
     """
-    buffer = getattr(sys.stdin, "buffer", None)
-    if buffer is not None:
-        try:
-            data = buffer.read()
-        except (AttributeError, ValueError, OSError):
-            pass
-        else:
-            return _decode_counting(data)
-    return scrub_text(sys.stdin.read() or "")
+    try:
+        data = sys.stdin.buffer.read()
+    except (AttributeError, ValueError, OSError):
+        return scrub_text(sys.stdin.read() or "")
+    return _decode_counting(data)
 
 
 def _decode_counting(data: bytes) -> tuple[str, int]:

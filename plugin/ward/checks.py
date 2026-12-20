@@ -363,26 +363,16 @@ def _ast_introduced_check(node_match: Callable[[ast.AST], Optional[str]]) -> Cal
             tree, off = _parse_introduced(content)
             if tree is None:
                 continue
-            exempt = None
             for node in ast.walk(tree):
                 label = node_match(node)
                 if label:
                     line_no = max(1, getattr(node, "lineno", 1) - off)
-                    if exempt is None:
-                        # Deferred to the first MATCHING node, not hoisted above the walk. This
-                        # is the only consumer, `_allow_lines` costs a full pure-Python tokenize
-                        # pass over the payload (measured 10.5 ms on an 853-line file), and SEVEN
-                        # checks share this scaffold -- so computing it up front spent ~74 ms of a
-                        # 156 ms event tokenizing the same text seven times, and in the common
-                        # no-match case not one of the seven results was ever read. (`_allow_lines`
-                        # is memoized too, so the seven no longer repeat it either; the deferral is
-                        # what keeps the no-match case from paying for it at all.) `_allow_lines`
-                        # is pure, so deferring it cannot change which lines come back exempt.
-                        exempt = _allow_lines(content)
+                    # `_allow_lines` is pure and memoized, so asking only on a match costs nothing
+                    # extra and cannot change which lines come back exempt.
                     # `continue`, never `return None`: one annotated line is one exemption. Stopping
                     # here would let a single legitimate marker carry every other unsafe line in the
                     # same write, which is the chunk-wide bypass this function was rewritten to close.
-                    if line_no in exempt:
+                    if line_no in _allow_lines(content):
                         continue
                     return f"{label} at line {line_no}"
         return None
@@ -419,15 +409,15 @@ def _is_strong_operand(node) -> bool:
 
 
 def _timing_unsafe_node_match(node: ast.AST) -> Optional[str]:
-    if not isinstance(node, ast.Compare) or not node.ops:
+    if not isinstance(node, ast.Compare):
         return None
     operands = [node.left] + list(node.comparators)
     for left, op, right in zip(operands, node.ops, operands[1:]):
         if not isinstance(op, (ast.Eq, ast.NotEq)):
             continue
-        if _is_sentinel_constant(left) or _is_sentinel_constant(right):
+        if True in (_is_sentinel_constant(left), _is_sentinel_constant(right)):
             continue
-        if _is_strong_operand(left) or _is_strong_operand(right):
+        if True in (_is_strong_operand(left), _is_strong_operand(right)):
             return "timing-unsafe == of a secret/digest (use hmac.compare_digest)"
     return None
 
@@ -951,14 +941,12 @@ def _removed_contents(tool_input: dict) -> tuple[str, ...]:
         return tuple(edit.get("old_string", "") for edit in edits
                      if isinstance(edit, dict) and isinstance(edit.get("old_string"), str))
     if isinstance(tool_input.get("content"), str):
-        path = tool_input.get("file_path")
-        if isinstance(path, str) and path:
-            try:
-                target = Path(path)
-                if target.is_file() and target.stat().st_size <= _WRITE_PRIOR_READ_MAX:
-                    return (target.read_text(encoding="utf-8", errors="replace"),)
-            except OSError:
-                return ()
+        try:
+            target = Path(tool_input.get("file_path"))
+            if target.is_file() and target.stat().st_size <= _WRITE_PRIOR_READ_MAX:
+                return (target.read_text(encoding="utf-8", errors="replace"),)
+        except (OSError, TypeError):
+            return ()
     return ()
 
 
