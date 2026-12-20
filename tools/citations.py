@@ -41,9 +41,9 @@ class RelativeReference:
 
 def _repository_files(root: Path) -> Iterator[Path]:
     for path in sorted(root.rglob("*")):
-        if any(part in _SKIP_DIRS for part in path.relative_to(root).parts):
-            continue
-        if path.is_file() and path.suffix in {".md", ".json"}:
+        parts = path.relative_to(root).parts
+        if (path.is_file() and path.suffix in {".md", ".json"}
+                and _SKIP_DIRS.isdisjoint(parts)):
             yield path
 
 

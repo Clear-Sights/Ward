@@ -332,7 +332,7 @@ def scan_introduced_python(tool_input: dict) -> tuple[str, ...]:
     forgets -- which is exactly how the notebook gap came to exist."""
     if not isinstance(tool_input, dict):
         return ()
-    path = _location_arg(tool_input) or ""
+    path = str(_location_arg(tool_input))
     if _PY_FILE_RX.search(path):
         return scan_target_contents(tool_input)
     if not _NOTEBOOK_FILE_RX.search(path):
