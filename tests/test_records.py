@@ -101,7 +101,7 @@ def planted(edit, filters=True):
         return book_findings(path)
 
 
-def swapped_parts(sheets, ref):
+def swapped_parts(sheets, ref, **relationship):
     """Exchange two worksheet parts, keeping each relationship with its data."""
     source = io.BytesIO()
     xlsx.write_xlsx(source, sheets)
@@ -112,6 +112,7 @@ def swapped_parts(sheets, ref):
     rels = "xl/_rels/workbook.xml.rels"
     targets = ET.fromstring(parts[rels])
     targets[0].set("Target", "/" + second)
+    targets[0].attrib.update(relationship)
     targets[1].set("Target", first)
     parts[rels] = ET.tostring(targets)
 
@@ -158,6 +159,15 @@ class Records(unittest.TestCase):
                 self.assertEqual(filters, xlsx.filtered(book))
                 expected = [] if ref == "A1:F1" else ["filter: Vendored has no autoFilter over its header and rows"]
                 self.assertEqual(expected, book_findings(book))
+
+        part = "worksheets/sheet2.xml"
+        for prefix in ("./", "worksheets/../"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual([], book_findings(swapped_parts(sheets, "A1:F1", Target=prefix + part)))
+        for change in ({"TargetMode": "External"}, {"Type": "other"}, {"Target": "../../xl/" + part},
+                       {"Target": part + "?q"}, {"Target": part + "#id"}):
+            with self.subTest(**change), self.assertRaises(ValueError):
+                xlsx.filtered(swapped_parts(sheets, "A1:F1", **change))
 
     def test_wrong_header_and_short_row(self):
         self.red("sheets: Vendored has no header", planted(lambda b: b["Vendored"].__setitem__(0, ["SYMBOL"])))

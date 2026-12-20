@@ -4,6 +4,7 @@
   read_xlsx(path) -> [(sheet, [row, ...])]    write_xlsx(path, [(sheet, rows)])  same rows, same bytes
   filtered(path) -> {sheet: autoFilter ref}
 Copied from Clear-Sights/hub-reborn check.py."""
+import posixpath
 import re
 import sys
 import zipfile
@@ -36,18 +37,33 @@ def filtered(path):
     return _read_xlsx(path, read_rows=False)[1]
 
 
+def _worksheet_path(rel):
+    """Resolve an internal worksheet target relative to xl/workbook.xml."""
+    target = rel.get('Target', '')
+    if (rel.get('Type') != RNS[1:-1] + '/worksheet' or rel.get('TargetMode', 'Internal') != 'Internal'
+            or target.startswith('//') or any(c in target for c in ':?#\\')
+            or target.rsplit('/', 1)[-1] in ('', '.', '..')):
+        raise ValueError(f"Invalid worksheet relationship {rel.get('Id')!r}")
+    # Keep package-absolute names and the existing xl/ spelling. Normalize without
+    # a leading slash so an attempt to climb above the archive root stays visible.
+    path = target.removeprefix('/') if target.startswith(('/', 'xl/')) else 'xl/' + target
+    path = posixpath.normpath(path)
+    if path == '..' or path.startswith('../'):
+        raise ValueError(f"Worksheet target {target!r} is outside the package")
+    return path
+
+
 def _read_xlsx(path, *, read_rows=True, read_filters=True):
     with zipfile.ZipFile(path) as z:
         def xml(n):
             return ET.fromstring(z.read(n))
         shared = [''.join(t.text or '' for t in si.iter(NS + 't')) for si in xml('xl/sharedStrings.xml')] \
             if read_rows and 'xl/sharedStrings.xml' in z.namelist() else []
-        targets = {r.get('Id'): r.get('Target') for r in xml('xl/_rels/workbook.xml.rels')}
+        relationships = {r.get('Id'): r for r in xml('xl/_rels/workbook.xml.rels')}
         out, filters = [], {}
         for sh in xml('xl/workbook.xml').find(NS + 'sheets'):
             name = sh.get('name')
-            t = targets[sh.get(RNS + 'id')].lstrip('/')
-            sheet = xml(t if t.startswith('xl/') else 'xl/' + t)
+            sheet = xml(_worksheet_path(relationships[sh.get(RNS + 'id')]))
             if read_filters:
                 f = sheet.find(NS + 'autoFilter')
                 if f is not None:
