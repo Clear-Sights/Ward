@@ -71,14 +71,7 @@ def _dark_media_bounds(svg_text: str, source: Path) -> tuple[int, int, int]:
 
 def _themed_svg(svg_text: str, source: Path, *, dark: bool) -> str:
     start, opening_brace, closing_brace = _dark_media_bounds(svg_text, source)
-    if dark:
-        # The dark rules follow the base rules at equal specificity. Removing only
-        # the media wrapper promotes those declarations to unconditional overrides.
-        replacement = svg_text[opening_brace + 1 : closing_brace]
-    else:
-        # Removing the media block makes the light rendering independent of the
-        # machine or browser's own color-scheme preference.
-        replacement = ""
+    replacement = svg_text[opening_brace + 1 : closing_brace] * dark
     return svg_text[:start] + replacement + svg_text[closing_brace + 1 :]
 
 
