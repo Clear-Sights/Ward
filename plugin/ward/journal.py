@@ -135,15 +135,13 @@ def _steal_if_stale(marker: pathlib.Path) -> bool:
     """
     try:
         st = marker.stat()
-    except OSError:
-        return False
-    if st.st_size > 0 or (time.time() - st.st_mtime) < _STALE_CLAIM_SECONDS:
-        return False
-    try:
+        if (st.st_size > 0
+                or (time.time() - st.st_mtime) < _STALE_CLAIM_SECONDS):
+            return False
         os.utime(marker)
+        return True
     except OSError:
         return False
-    return True
 
 
 def _commit(marker: pathlib.Path) -> None:
