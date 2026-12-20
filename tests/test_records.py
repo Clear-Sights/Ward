@@ -139,6 +139,30 @@ class Records(unittest.TestCase):
         self.assertEqual([], research(str(ROOT)))
         self.assertEqual([], planted(lambda b: None))
 
+    def test_empty_sheet_without_filters(self):
+        book = io.BytesIO()
+        sheets = [("Empty", [])]
+        xlsx.write_xlsx(book, sheets, filters=False)
+        self.assertEqual((sheets, {}), xlsx.read_xlsx_with_filters(book))
+
+    def test_shared_and_inline_text_runs(self):
+        source = io.BytesIO()
+        xlsx.write_xlsx(source, [("Text", [["", ""]])])
+        data = io.BytesIO()
+        runs = '<r><t>one </t></r><r><t/></r><r><t>two</t></r>'
+        namespace = xlsx.NS[1:-1]
+        with zipfile.ZipFile(source) as original, zipfile.ZipFile(data, "w") as book:
+            for name in original.namelist():
+                raw = original.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    raw = (f'<worksheet xmlns="{namespace}"><sheetData><row>'
+                           '<c r="A1" t="s"><v>0</v></c>'
+                           f'<c r="B1" t="inlineStr"><is>{runs}</is></c>'
+                           '</row></sheetData></worksheet>')
+                book.writestr(name, raw)
+            book.writestr("xl/sharedStrings.xml", f'<sst xmlns="{namespace}"><si>{runs}</si></sst>')
+        self.assertEqual([("Text", [["one two", "one two"]])], xlsx.read_xlsx(data))
+
     def test_unsorted(self):
         self.red("sort: Register map", planted(lambda b: b["Register map"].insert(1, b["Register map"].pop(5))))
 

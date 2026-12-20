@@ -54,10 +54,13 @@ def _worksheet_path(rel):
 
 
 def _read_xlsx(path, *, read_rows=True, read_filters=True):
+    def text_runs(element):
+        return ''.join(t.text or '' for t in element.iter(NS + 't'))
+
     with zipfile.ZipFile(path) as z:
         def xml(n):
             return ET.fromstring(z.read(n))
-        shared = [''.join(t.itertext() for t in si.iter(NS + 't')) for si in xml('xl/sharedStrings.xml')] \
+        shared = [text_runs(si) for si in xml('xl/sharedStrings.xml')] \
             if read_rows and 'xl/sharedStrings.xml' in z.namelist() else []
         relationships = {r.get('Id'): r for r in xml('xl/_rels/workbook.xml.rels')}
         out, filters = [], {}
@@ -80,7 +83,7 @@ def _read_xlsx(path, *, read_rows=True, read_filters=True):
                     if c.get('t') == 's':
                         cells[i] = shared[int(v.text)]
                     elif c.get('t') == 'inlineStr':
-                        cells[i] = ''.join(x.itertext() for x in c.iter(NS + 't'))
+                        cells[i] = text_runs(c)
                     elif v is not None:
                         cells[i] = ''.join(v.itertext())
                 rows.append(cells)
@@ -98,7 +101,7 @@ def write_xlsx(path, sheets, filters=True):
             '<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (chr(65 + j), n, escape(v))
             for j, v in enumerate(r))) for n, r in enumerate(rows, 1))
         return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="%s"><sheetData>%s'
-                '</sheetData>%s</worksheet>' % (NS[1:-1], body, ('<autoFilter ref="%s"/>' % span(rows)) * filters))
+                '</sheetData>%s</worksheet>' % (NS[1:-1], body, '<autoFilter ref="%s"/>' % span(rows) if filters else ''))
     head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     r = 'http://schemas.openxmlformats.org/package/2006/relationships'
     o = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -112,9 +115,9 @@ def write_xlsx(path, sheets, filters=True):
              ('xl/workbook.xml', head + '<workbook xmlns="%s" xmlns:r="%s"><sheets>%s</sheets>%s</workbook>' % (
                  NS[1:-1], o, ''.join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(n, {'"': '&quot;'}), i, i)
                                       for i, (n, _) in enumerate(sheets, 1)),
-                 ('<definedNames>%s</definedNames>' % ''.join(
+                 '<definedNames>%s</definedNames>' % ''.join(
                      '<definedName name="_xlnm._FilterDatabase" localSheetId="%d" hidden="1">\'%s\'!$A$1:$%s$%d</definedName>' % (
-                         i, escape(n), chr(64 + len(rows[0])), len(rows)) for i, (n, rows) in enumerate(sheets))) * filters)),
+                         i, escape(n), chr(64 + len(rows[0])), len(rows)) for i, (n, rows) in enumerate(sheets)) if filters else '')),
              ('xl/_rels/workbook.xml.rels', head + '<Relationships xmlns="%s">%s</Relationships>' % (r, ''.join(
                  '<Relationship Id="rId%d" Type="%s/worksheet" Target="worksheets/sheet%d.xml"/>' % (i, o, i)
                  for i in range(1, len(sheets) + 1))))]
