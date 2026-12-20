@@ -4,12 +4,15 @@ another repository's only as a read-only copy at research/REPO/PATH whose digest
 not list. RESEARCH-INDEX.xlsx here is a copy of the Hub's; the Hub's `check.py --pins` reads red when it is not the Hub's.
 One planted fault for each rule."""
 import hashlib
+import io
 import os
 import pathlib
 import re
 import sys
 import tempfile
 import unittest
+import zipfile
+from xml.etree import ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -31,7 +34,8 @@ def natural(k):
 
 
 def book_findings(path):
-    book, filters, found = dict(xlsx.read_xlsx(path)), xlsx.filtered(path), []
+    sheets, filters = xlsx.read_xlsx_with_filters(path)
+    book, found = dict(sheets), []
     for name, head in HEADS.items():
         sheet = book.get(name)
         if sheet is None or sheet[0] != head:
@@ -97,6 +101,34 @@ def planted(edit, filters=True):
         return book_findings(path)
 
 
+def swapped_parts(sheets, ref):
+    """Exchange two worksheet parts, keeping each relationship with its data."""
+    source = io.BytesIO()
+    xlsx.write_xlsx(source, sheets)
+    with zipfile.ZipFile(source) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+    first, second = "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"
+    parts[first], parts[second] = parts[second], parts[first]
+    rels = "xl/_rels/workbook.xml.rels"
+    targets = ET.fromstring(parts[rels])
+    targets[0].set("Target", "/" + second)
+    targets[1].set("Target", first)
+    parts[rels] = ET.tostring(targets)
+
+    sheet = ET.fromstring(parts[second])
+    auto = sheet.find(xlsx.NS + "autoFilter")
+    if ref is None:
+        sheet.remove(auto)
+    else:
+        auto.set("ref", ref)
+    parts[second] = ET.tostring(sheet)
+    book = io.BytesIO()
+    with zipfile.ZipFile(book, "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    return book
+
+
 class Records(unittest.TestCase):
     def red(self, text, found):
         self.assertTrue(any(f.startswith(text) or text in f for f in found), (text, found))
@@ -114,6 +146,18 @@ class Records(unittest.TestCase):
 
     def test_no_filter(self):
         self.red("filter:", planted(lambda b: None, filters=False))
+
+        sheets = [(name, [head]) for name, head in HEADS.items()]
+        for ref in ("A1:F1", "A1:E1", None):
+            with self.subTest(ref=ref):
+                book = swapped_parts(sheets, ref)
+                filters = {"Vendored notes": "A1:B1", "Register map": "A1:D1", "Superseded": "A1:D1"}
+                if ref is not None:
+                    filters["Vendored"] = ref
+                self.assertEqual(sheets, xlsx.read_xlsx(book))
+                self.assertEqual(filters, xlsx.filtered(book))
+                expected = [] if ref == "A1:F1" else ["filter: Vendored has no autoFilter over its header and rows"]
+                self.assertEqual(expected, book_findings(book))
 
     def test_wrong_header_and_short_row(self):
         self.red("sheets: Vendored has no header", planted(lambda b: b["Vendored"].__setitem__(0, ["SYMBOL"])))
