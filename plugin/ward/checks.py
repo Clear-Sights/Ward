@@ -747,18 +747,12 @@ def _resolves_outside_cwd(file_path: str, cwd: str) -> Optional[bool]:
     # C: path, so refuse it rather than treating the colon as an ordinary in-cwd filename.
     if _WINDOWS_DRIVE_RELATIVE_RX.match(file_path):
         return True
-    if not cwd:
-        return None
     root = _lexical_resolve(cwd)
     fp = _lexical_resolve(file_path)
-    if fp.is_absolute():
-        target = fp
-    else:
-        if not root.is_absolute():
-            return None
-        target = _lexical_resolve(str(root / fp))
-    if str(target) == str(root):
-        return False
+    if not cwd or (not fp.is_absolute() and not root.is_absolute()):
+        return None
+    # Joining onto an absolute `fp` discards `root`, so this is `fp` itself.
+    target = _lexical_resolve(str(root / fp))
     root_parts, target_parts = root.parts, target.parts
     return target_parts[: len(root_parts)] != root_parts
 
