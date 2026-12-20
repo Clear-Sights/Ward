@@ -404,10 +404,9 @@ _DIGEST_METHODS = frozenset({"hexdigest", "digest"})
 
 
 def _is_sentinel_constant(node) -> bool:
-    if not isinstance(node, ast.Constant):
-        return False
-    v = node.value
-    return v is None or isinstance(v, bool) or v == 0 or v == "" or v == b""
+    return isinstance(node, ast.Constant) and (
+        node.value in (None, 0, "", b"") or isinstance(node.value, bool)
+    )
 
 
 def _is_strong_operand(node) -> bool:
