@@ -212,9 +212,8 @@ def note_session(event: dict, root: pathlib.Path | None = None) -> None:
             return
         root = root or state_dir()
         marker = root / "sessions" / _marker_name(session)
-        # The stat comes FIRST: the overwhelmingly common case is a session already noted, and
-        # that path should cost one syscall -- not an exclusive create on every tool call of
-        # every session. `_claim` then settles the genuine first-sighting atomically.
+        # The stat comes FIRST: a session already noted costs one syscall. `_claim` then settles
+        # the genuine first sighting atomically.
         if _committed(marker):
             return
         if not _claim(marker):
@@ -222,16 +221,9 @@ def note_session(event: dict, root: pathlib.Path | None = None) -> None:
         try:
             _append(_row(event, "session", checks=_check_count()), root=root)
         except Exception:
-            # The claim is only worth holding if the row it stands for actually landed. Releasing
-            # it on a failed append is what stops one transient write error from permanently
-            # suppressing this session's liveness row -- the single row that tells "ran and found
-            # nothing" apart from "never installed". Committing the marker first, as this did,
-            # made that suppression permanent and silent. Degrading to re-noting on the next call
-            # is noisy and still correct, which is the trade this module already declares.
-            try:
-                marker.unlink()
-            except OSError:
-                pass
+            # Release the claim so a failed append does not suppress this session's row forever.
+            # An unlink failure falls through to the outer handler, which also swallows it.
+            marker.unlink()
             raise
         # Only now does the marker stand for a row that LANDED. See `_committed`.
         _commit(marker)
