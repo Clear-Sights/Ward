@@ -156,9 +156,9 @@ def _crop(path: Path, width: int, height: int) -> None:
 def _png_dimensions(path: Path) -> tuple[int, int]:
     with path.open("rb") as png:
         header = png.read(24)
-    if len(header) != 24 or header[:8] != PNG_SIGNATURE:
+    if (len(header), header[:8]) != (24, PNG_SIGNATURE):
         raise RuntimeError(f"{path}: not a PNG")
-    if struct.unpack(">I", header[8:12])[0] != 13 or header[12:16] != b"IHDR":
+    if (struct.unpack(">I", header[8:12])[0], header[12:16]) != (13, b"IHDR"):
         raise RuntimeError(f"{path}: missing canonical IHDR header")
     return struct.unpack(">II", header[16:24])
 
