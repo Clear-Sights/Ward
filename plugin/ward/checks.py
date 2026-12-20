@@ -730,11 +730,7 @@ def _lexical_resolve(path: str) -> PurePosixPath:
                 resolved.append("..")
             continue
         resolved.append(part)
-    if is_absolute:
-        return PurePosixPath(anchor, *resolved)
-    if not resolved:
-        return PurePosixPath(".")
-    return PurePosixPath(*resolved)
+    return PurePosixPath(anchor, *resolved)
 
 
 def _resolves_outside_cwd(file_path: str, cwd: str) -> Optional[bool]:

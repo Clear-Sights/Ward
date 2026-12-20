@@ -161,24 +161,12 @@ def _claim(marker: pathlib.Path) -> bool:
     calls are in flight at once. Every process that lost that race had still passed the check and
     still appended a row. Measured: 12 concurrent processes produced 12 "once per session" rows.
     The kernel settles it in one syscall instead.
-
-    The directory is created only on the miss, so the common path stays at a single syscall.
     """
     try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         return _steal_if_stale(marker)
-    except FileNotFoundError:
-        try:
-            marker.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            return True
-        try:
-            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            return _steal_if_stale(marker)
-        except OSError:
-            return True
     except OSError:
         # A broken/unwritable sessions path must not suppress the only liveness row. The caller
         # will append without a marker and retry on later calls: noisy, but never silent.
