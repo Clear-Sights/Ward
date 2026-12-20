@@ -398,11 +398,10 @@ def _ast_introduced_check(node_match: Callable[[ast.AST], Optional[str]]) -> Cal
 
 # --- ward.timing_unsafe_compare -----------------------------------------------------------------
 _STRONG_RX = re.compile(
-    r"(?i)(?:^|_)(hmac|hexdigest|signature|csrf|otp|totp|hotp|passphrase|nonce)(?:$|_)"
-)
-_METADATA_SUFFIX_RX = re.compile(
-    r"(?i)_(size|len|length|type|name|algorithm|algo|id|field|header|count|index|idx"
-    r"|version|format|kind|class|mode|status|state|prefix|suffix|expiry|ttl|url|uri|path)$"
+    r"(?i)\A(?!.*_(size|len|length|type|name|algorithm|algo|id|field|header"
+    r"|count|index|idx|version|format|kind|class|mode|status|state|prefix"
+    r"|suffix|expiry|ttl|url|uri|path)$).*?(?:^|_)"
+    r"(hmac|hexdigest|signature|csrf|otp|totp|hotp|passphrase|nonce)(?:$|_)"
 )
 _DIGEST_METHODS = frozenset({"hexdigest", "digest"})
 
@@ -418,14 +417,8 @@ def _is_strong_operand(node) -> bool:
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and node.func.attr in _DIGEST_METHODS):
         return True
-    if isinstance(node, ast.Name):
-        tok = node.id
-    elif isinstance(node, ast.Attribute):
-        tok = node.attr
-    else:
-        return False
-    if _METADATA_SUFFIX_RX.search(tok):
-        return False
+    tok = node.id if isinstance(node, ast.Name) else (
+        node.attr if isinstance(node, ast.Attribute) else "")
     return _STRONG_RX.search(tok) is not None
 
 
