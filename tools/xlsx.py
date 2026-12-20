@@ -4,6 +4,7 @@
   read_xlsx(path) -> [(sheet, [row, ...])]    write_xlsx(path, [(sheet, rows)])  same rows, same bytes
   filtered(path) -> {sheet: autoFilter ref}
 Copied from Clear-Sights/hub-reborn check.py."""
+import posixpath
 import re
 import sys
 import zipfile
@@ -23,17 +24,54 @@ def col(ref):
 
 def read_xlsx(path):
     """[(sheet name, [row, ...])] in workbook order, from a .xlsx, standard library only."""
+    return _read_xlsx(path, read_filters=False)[0]
+
+
+def read_xlsx_with_filters(path):
+    """Return (sheets, filters) from one pass over the workbook."""
+    return _read_xlsx(path)
+
+
+def filtered(path):
+    """{sheet name: autoFilter ref} of a .xlsx."""
+    return _read_xlsx(path, read_rows=False)[1]
+
+
+def _worksheet_path(rel):
+    """Resolve an internal worksheet target relative to xl/workbook.xml."""
+    target = rel.get('Target', '')
+    if (rel.get('Type') != RNS[1:-1] + '/worksheet' or rel.get('TargetMode', 'Internal') != 'Internal'
+            or target.startswith('//') or any(c in target for c in ':?#\\')
+            or target.rsplit('/', 1)[-1] in ('', '.', '..')):
+        raise ValueError(f"Invalid worksheet relationship {rel.get('Id')!r}")
+    # Keep package-absolute names and the existing xl/ spelling. Normalize without
+    # a leading slash so an attempt to climb above the archive root stays visible.
+    path = target.removeprefix('/') if target.startswith(('/', 'xl/')) else 'xl/' + target
+    path = posixpath.normpath(path)
+    if path == '..' or path.startswith('../'):
+        raise ValueError(f"Worksheet target {target!r} is outside the package")
+    return path
+
+
+def _read_xlsx(path, *, read_rows=True, read_filters=True):
     with zipfile.ZipFile(path) as z:
         def xml(n):
             return ET.fromstring(z.read(n))
         shared = [''.join(t.text or '' for t in si.iter(NS + 't')) for si in xml('xl/sharedStrings.xml')] \
-            if 'xl/sharedStrings.xml' in z.namelist() else []
-        targets = {r.get('Id'): r.get('Target') for r in xml('xl/_rels/workbook.xml.rels')}
-        out = []
+            if read_rows and 'xl/sharedStrings.xml' in z.namelist() else []
+        relationships = {r.get('Id'): r for r in xml('xl/_rels/workbook.xml.rels')}
+        out, filters = [], {}
         for sh in xml('xl/workbook.xml').find(NS + 'sheets'):
-            t = targets[sh.get(RNS + 'id')].lstrip('/')
+            name = sh.get('name')
+            sheet = xml(_worksheet_path(relationships[sh.get(RNS + 'id')]))
+            if read_filters:
+                f = sheet.find(NS + 'autoFilter')
+                if f is not None:
+                    filters[name] = f.get('ref')
+            if not read_rows:
+                continue
             rows = []
-            for r in xml(t if t.startswith('xl/') else 'xl/' + t).iter(NS + 'row'):
+            for r in sheet.iter(NS + 'row'):
                 cells = []
                 for c in r.iter(NS + 'c'):
                     i = col(c.get('r'))
@@ -46,8 +84,8 @@ def read_xlsx(path):
                     elif v is not None:
                         cells[i] = v.text or ''
                 rows.append(cells)
-            out.append((sh.get('name'), rows))
-        return out
+            out.append((name, rows))
+        return out, filters
 
 
 def write_xlsx(path, sheets, filters=True):
@@ -84,18 +122,6 @@ def write_xlsx(path, sheets, filters=True):
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_STORED) as z:
         for name, data in files:
             z.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), data)
-
-
-def filtered(path):
-    """{sheet name: autoFilter ref} of a .xlsx."""
-    with zipfile.ZipFile(path) as z:
-        names = [sh.get('name') for sh in ET.fromstring(z.read('xl/workbook.xml')).find(NS + 'sheets')]
-        found = {}
-        for i, n in enumerate(names, 1):
-            f = ET.fromstring(z.read('xl/worksheets/sheet%d.xml' % i)).find(NS + 'autoFilter')
-            if f is not None:
-                found[n] = f.get('ref')
-        return found
 
 
 def show_xlsx(path):
