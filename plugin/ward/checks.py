@@ -277,10 +277,10 @@ def _notebook_cell_sources(text: str, code_only: bool = False) -> tuple[str, ...
         if code_only and cell.get("cell_type") != "code":
             continue
         src = cell.get("source")
-        if isinstance(src, list):
+        if isinstance(src, (list, str)):
             src = "".join(part for part in src if isinstance(part, str))
-        if isinstance(src, str) and src:
-            out.append(src)
+            if src:
+                out.append(src)
     return tuple(out)
 
 
