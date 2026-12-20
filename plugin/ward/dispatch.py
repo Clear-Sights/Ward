@@ -127,30 +127,30 @@ def deny(reason: str) -> dict[str, Any]:
 
 
 def _warn(text: str) -> bool:
-    """Write one diagnostic line to stderr, swallowing the failure if that write fails.
+    """Write one diagnostic line to stderr, swallowing any failure.
 
-    GUARDED, and it has to be: every caller is a fail-closed handler that reports between the fault
-    it recorded and the deny it is about to emit. Unguarded, this print sat there naked -- an
-    unwritable stderr (a closed fd, a full disk, `2>/dev/full`) raised here, the deny below never
-    ran, and the hook exited 1 with an empty stdout. That is fail-OPEN produced by an OBSERVABILITY
-    failure, in the one plugin whose whole premise is that it never fails open. Reporting must never
-    outrank deciding, and one helper is what stops the next handler re-opening the hole with a bare
-    `print`.
+    GUARDED, and it has to be: every caller is a fail-closed handler that
+    reports between the fault it recorded and the deny it is about to emit.
+    Unguarded, this write sat there naked -- an unwritable stderr (a closed
+    fd, a full disk, `2>/dev/full`) raised here, the deny below never ran,
+    and the hook exited 1 with an empty stdout. That is fail-OPEN produced
+    by an OBSERVABILITY failure, in the one plugin whose whole premise is
+    that it never fails open. Reporting must never outrank deciding, and
+    one helper is what stops the next handler re-opening the hole with a
+    bare `print`.
 
-    Returns True iff the diagnostic actually landed, so a caller never tells the user to go read a
-    stderr line that was never written -- a deny must not rest on a false fact, including a false
-    fact about itself.
+    Returns True iff the diagnostic actually landed, so a caller never tells
+    the user to go read a stderr line that was never written -- a deny must
+    not rest on a false fact, including a false fact about itself.
 
-    The `sys.stderr is None` arm is not defensive noise: CPython sets `sys.stderr` to None when fd 2
-    is CLOSED (`2>&-`), and `print(file=None)` does not no-op, it targets STDOUT. That spliced this
-    diagnostic in front of the JSON object the host parses -- `ward.dispatch: JSONDecodeError...`
-    followed by the deny -- which no host can read, so the deny was lost by the very line written to
-    explain it. Reporting must never outrank deciding.
+    When fd 2 is CLOSED (`2>&-`), CPython sets `sys.stderr` to None. A
+    `print(file=None)` would then target STDOUT and splice this diagnostic in
+    front of the JSON object the host parses, losing the deny. Writing as a
+    method call instead makes None raise AttributeError, which the handler
+    below turns into False, so nothing reaches stdout.
     """
-    if sys.stderr is None:
-        return False
     try:
-        print(text, file=sys.stderr)
+        sys.stderr.write(f"{text}\n")
         return True
     except Exception:
         return False
