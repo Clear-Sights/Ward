@@ -442,9 +442,9 @@ def _is_none_alg(node) -> bool:
 
 
 def _algorithms_whitelists_none(value) -> bool:
-    if not isinstance(value, (ast.List, ast.Tuple, ast.Set)):
-        return False
-    return any(_is_none_alg(elt) for elt in value.elts)
+    return isinstance(
+        value, (ast.List, ast.Tuple, ast.Set)
+    ) and any(_is_none_alg(elt) for elt in value.elts)
 
 
 def _jwt_none_node_match(node: ast.AST) -> Optional[str]:
