@@ -128,11 +128,10 @@ def relative_references(root: Path) -> list[RelativeReference]:
     """Return all local references in Markdown documentation and JSON manifests."""
     root = root.resolve()
     references: list[RelativeReference] = []
+    readers = {".md": _markdown_references}
     for path in _repository_files(root):
-        if path.suffix == ".md":
-            references.extend(_markdown_references(path))
-        else:
-            references.extend(_json_references(path))
+        reader = readers.get(path.suffix, _json_references)
+        references.extend(reader(path))
     return references
 
 
