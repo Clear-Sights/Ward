@@ -57,7 +57,7 @@ def _read_xlsx(path, *, read_rows=True, read_filters=True):
     with zipfile.ZipFile(path) as z:
         def xml(n):
             return ET.fromstring(z.read(n))
-        shared = [''.join(t.text or '' for t in si.iter(NS + 't')) for si in xml('xl/sharedStrings.xml')] \
+        shared = [''.join(t.itertext() for t in si.iter(NS + 't')) for si in xml('xl/sharedStrings.xml')] \
             if read_rows and 'xl/sharedStrings.xml' in z.namelist() else []
         relationships = {r.get('Id'): r for r in xml('xl/_rels/workbook.xml.rels')}
         out, filters = [], {}
@@ -80,9 +80,9 @@ def _read_xlsx(path, *, read_rows=True, read_filters=True):
                     if c.get('t') == 's':
                         cells[i] = shared[int(v.text)]
                     elif c.get('t') == 'inlineStr':
-                        cells[i] = ''.join(x.text or '' for x in c.iter(NS + 't'))
+                        cells[i] = ''.join(x.itertext() for x in c.iter(NS + 't'))
                     elif v is not None:
-                        cells[i] = v.text or ''
+                        cells[i] = ''.join(v.itertext())
                 rows.append(cells)
             out.append((name, rows))
         return out, filters
