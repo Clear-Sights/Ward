@@ -87,7 +87,7 @@ def scrub(value: Any) -> tuple[Any, int]:
                     # hook (0.06s here), and a host timeout on a hook is no decision at all.
                     base = k
                     suffix = next_suffix.get(base, 2)
-                    while k in (out.keys() | value.keys()):
+                    while k in out or k in value:
                         k = f"{base}~{suffix}"
                         suffix += 1
                     next_suffix[base] = suffix
