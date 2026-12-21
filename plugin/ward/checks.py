@@ -719,20 +719,23 @@ def _lexical_resolve(path: str) -> PurePosixPath:
     return PurePosixPath(anchor, *resolved)
 
 
-def _resolves_outside_cwd(file_path: str, cwd: str) -> Optional[bool]:
-    # ``C:relative.txt`` means "relative to C:'s current directory", a different and hidden
-    # base from the event cwd.  It cannot be safely compared to any cwd lexically, even another
-    # C: path, so refuse it rather than treating the colon as an ordinary in-cwd filename.
+def _resolved_location(file_path: str, cwd: str) -> tuple[PurePosixPath, Optional[bool]]:
+    """Return the policy target and whether it falls outside the event's directory."""
+    target = _lexical_resolve(file_path)
+    root = _lexical_resolve(cwd) if cwd else None
+    if not target.is_absolute() and root is not None and root.is_absolute():
+        target = _lexical_resolve(str(root / target))
+
+    # A drive-relative path uses a hidden drive directory, independent of the event cwd.
     if _WINDOWS_DRIVE_RELATIVE_RX.match(file_path):
-        return True
-    root = _lexical_resolve(cwd)
-    fp = _lexical_resolve(file_path)
-    if not cwd or (not fp.is_absolute() and not root.is_absolute()):
-        return None
-    # Joining onto an absolute `fp` discards `root`, so this is `fp` itself.
-    target = _lexical_resolve(str(root / fp))
-    root_parts, target_parts = root.parts, target.parts
-    return target_parts[: len(root_parts)] != root_parts
+        return target, True
+    if root is None or not target.is_absolute():
+        return target, None
+    return target, target.parts[:len(root.parts)] != root.parts
+
+
+def _resolves_outside_cwd(file_path: str, cwd: str) -> Optional[bool]:
+    return _resolved_location(file_path, cwd)[1]
 
 
 def _is_under(root: PurePosixPath, target: PurePosixPath) -> bool:
@@ -753,13 +756,7 @@ def _under_harness_plans(target: PurePosixPath) -> bool:
 
 
 def _location_reason(name: str, file_path: str, cwd: str) -> Optional[str]:
-    fp = _lexical_resolve(file_path)
-    base = _lexical_resolve(cwd) if cwd else None
-    if not fp.is_absolute() and base is not None and base.is_absolute():
-        target = _lexical_resolve(str(base / fp))
-    else:
-        target = fp
-
+    target, outside = _resolved_location(file_path, cwd)
     segments = target.parts
     basename = target.name
 
@@ -786,7 +783,6 @@ def _location_reason(name: str, file_path: str, cwd: str) -> Optional[str]:
     if _under_harness_plans(target):
         return None  # harness-designated plan home — sanctioned, not an escape
 
-    outside = _resolves_outside_cwd(file_path, cwd)
     if outside is True:
         return "path-policy: target lexically normalizes outside the working directory"
 

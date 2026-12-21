@@ -163,10 +163,16 @@ def _claim(marker: pathlib.Path) -> bool:
     The kernel settles it in one syscall instead.
     """
     try:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        return _steal_if_stale(marker)
+        for retry in (False, True):
+            try:
+                fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                break
+            except FileExistsError:
+                return _steal_if_stale(marker)
+            except FileNotFoundError:
+                if retry:
+                    raise
+                marker.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
         # A broken/unwritable sessions path must not suppress the only liveness row. The caller
         # will append without a marker and retry on later calls: noisy, but never silent.
