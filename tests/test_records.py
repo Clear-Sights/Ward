@@ -145,6 +145,31 @@ class Records(unittest.TestCase):
         xlsx.write_xlsx(book, sheets, filters=False)
         self.assertEqual((sheets, {}), xlsx.read_xlsx_with_filters(book))
 
+    def test_empty_sheets_have_no_filter_and_keep_the_other_sheet_ids(self):
+        book = io.BytesIO()
+        sheets = [("Empty", []), ("Blank", [[]]), ("O'Brien & Co", [["id"], ["1"]])]
+        xlsx.write_xlsx(book, sheets)
+        self.assertEqual((sheets, {"O'Brien & Co": "A1:A2"}), xlsx.read_xlsx_with_filters(book))
+        with zipfile.ZipFile(book) as archive:
+            workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+        names = workbook.findall(".//" + xlsx.NS + "definedName")
+        self.assertEqual([("2", "'O''Brien & Co'!$A$1:$A$2")],
+                         [(n.get("localSheetId"), n.text) for n in names])
+
+    def test_columns_beyond_z_round_trip_with_and_without_filters(self):
+        for width, last in ((26, "Z"), (27, "AA"), (703, "AAA")):
+            sheets = [("Wide", [[str(n) for n in range(width)]])]
+            for enabled in (True, False):
+                with self.subTest(width=width, filters=enabled):
+                    book = io.BytesIO()
+                    xlsx.write_xlsx(book, sheets, filters=enabled)
+                    filters = {"Wide": f"A1:{last}1"} if enabled else {}
+                    self.assertEqual((sheets, filters), xlsx.read_xlsx_with_filters(book))
+                    with zipfile.ZipFile(book) as archive:
+                        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+                    names = [n.text for n in workbook.iter(xlsx.NS + "definedName")]
+                    self.assertEqual([f"'Wide'!$A$1:${last}$1"] if enabled else [], names)
+
     def test_shared_and_inline_text_runs(self):
         source = io.BytesIO()
         xlsx.write_xlsx(source, [("Text", [["", ""]])])
