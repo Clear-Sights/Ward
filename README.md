@@ -270,8 +270,5 @@ and exercise the shell entrypoint when changing hook wiring.
 Ward's security boundary and named non-claims are documented in [SECURITY.md](SECURITY.md). Ward is
 licensed under [Apache License 2.0](LICENSE); attribution and porting notes are in [NOTICE](NOTICE).
 
-The README structure and local house-style influences are recorded in
-[docs/README-PRIOR-ART.md](docs/README-PRIOR-ART.md).
-
 [^m-dispatch-exit]: The denial smoke event's dispatcher status, measured by `python3 tools/measure.py dispatch-exit`.
 [^m-replay-exit]: The complete corpus replay's status, measured by `python3 tools/measure.py replay-exit`.
