@@ -154,9 +154,8 @@ is prefixed `ward.<check_id>`. Ward is not the only plugin registering `PreToolU
 host shows the user a reason but never a source.
 
 `fault` journal rows carry `failed_closed`, which makes the bench-wide fail-direction policy checkable
-against the record rather than against prose. Ward's answer is always `true`; see
-[Courthouse docs/FAIL-DIRECTION.md](https://github.com/Clear-Sights/Courthouse/blob/main/docs/FAIL-DIRECTION.md)
-for why the axis a plugin judges — not its taste — decides its direction.
+against the record rather than against prose. Ward's answer is always `true`: the axis a plugin
+judges — not its taste — decides its direction.
 
 ## Allow an intentional match
 
@@ -215,14 +214,13 @@ The full boundary and one named reachable bypass for every row are documented in
 
 ## Siblings
 
-Ward implements the act part of the act/sequence/statement taxonomy documented by
-[Courthouse](https://github.com/Clear-Sights/Courthouse), alongside the sequence and statement
-engines. Each installs alone; none inherits or implies the others' coverage.
+Ward implements the act part of an act/sequence/statement taxonomy, alongside the sequence and
+statement engines. Each installs alone; none inherits or implies the others' coverage.
 
 | Engine | Judges | One line |
 |---|---|---|
 | **Ward** (this repo) | the pending **act** | nothing outright bad happens |
-| [**Keel**](https://github.com/Clear-Sights/Keel) | the **sequence** | a session neither capsizes nor gets lost |
+| **Keel** | the **sequence** | a session neither capsizes nor gets lost |
 | [**Makoto**](https://github.com/Clear-Sights/Makoto) | the **statement** | words aren't empty |
 
 ## Development
