@@ -28,12 +28,14 @@ pending tool call. A match denies with a citation and a retry hint; anything els
 `{}`. No state, no history, and nothing configurable about what it denies.
 <!-- END GENERATED quickstart-checks -->
 
-Ward requires Python 3.11 or newer and has no Python package dependencies. From a local checkout:
+Ward requires Python 3.11 or newer and has no Python package dependencies. Install it:
 
 ```console
-$ claude plugin marketplace add /path/to/ward
+$ claude plugin marketplace add Clear-Sights/Ward
 $ claude plugin install ward@ward --scope user
 ```
+
+To work on Ward itself, give the first command the path of your checkout instead.
 
 The marketplace entry in [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json) exposes
 the plugin metadata in [plugin/.claude-plugin/plugin.json](plugin/.claude-plugin/plugin.json). Enabling it loads
@@ -215,9 +217,7 @@ The full boundary and one named reachable bypass for every row are documented in
 
 Ward implements the act part of the act/sequence/statement taxonomy documented by
 [Courthouse](https://github.com/Clear-Sights/Courthouse), alongside the sequence and statement
-engines. Each installs alone; none inherits or implies the others' coverage. Installation is through
-Courthouse's marketplace:
-`claude plugin marketplace add Clear-Sights/Courthouse`.
+engines. Each installs alone; none inherits or implies the others' coverage.
 
 | Engine | Judges | One line |
 |---|---|---|
