@@ -34,7 +34,7 @@ def natural(k):
 
 
 def book_findings(path):
-    sheets, filters = xlsx.read_xlsx_with_filters(path)
+    sheets, filters = xlsx.read_with_filters(path)
     book, found = dict(sheets), []
     for name, head in HEADS.items():
         sheet = book.get(name)
@@ -143,13 +143,13 @@ class Records(unittest.TestCase):
         book = io.BytesIO()
         sheets = [("Empty", [])]
         xlsx.write_xlsx(book, sheets, filters=False)
-        self.assertEqual((sheets, {}), xlsx.read_xlsx_with_filters(book))
+        self.assertEqual((sheets, {}), xlsx.read_with_filters(book))
 
     def test_empty_sheets_have_no_filter_and_keep_the_other_sheet_ids(self):
         book = io.BytesIO()
         sheets = [("Empty", []), ("Blank", [[]]), ("O'Brien & Co", [["id"], ["1"]])]
         xlsx.write_xlsx(book, sheets)
-        self.assertEqual((sheets, {"O'Brien & Co": "A1:A2"}), xlsx.read_xlsx_with_filters(book))
+        self.assertEqual((sheets, {"O'Brien & Co": "A1:A2"}), xlsx.read_with_filters(book))
         with zipfile.ZipFile(book) as archive:
             workbook = ET.fromstring(archive.read("xl/workbook.xml"))
         names = workbook.findall(".//" + xlsx.NS + "definedName")
@@ -164,7 +164,7 @@ class Records(unittest.TestCase):
                     book = io.BytesIO()
                     xlsx.write_xlsx(book, sheets, filters=enabled)
                     filters = {"Wide": f"A1:{last}1"} if enabled else {}
-                    self.assertEqual((sheets, filters), xlsx.read_xlsx_with_filters(book))
+                    self.assertEqual((sheets, filters), xlsx.read_with_filters(book))
                     with zipfile.ZipFile(book) as archive:
                         workbook = ET.fromstring(archive.read("xl/workbook.xml"))
                     names = [n.text for n in workbook.iter(xlsx.NS + "definedName")]
@@ -204,8 +204,7 @@ class Records(unittest.TestCase):
                 filters = {"Vendored notes": "A1:B1", "Register map": "A1:D1", "Superseded": "A1:D1"}
                 if ref is not None:
                     filters["Vendored"] = ref
-                self.assertEqual(sheets, xlsx.read_xlsx(book))
-                self.assertEqual(filters, xlsx.filtered(book))
+                self.assertEqual((sheets, filters), xlsx.read_with_filters(book))
                 expected = [] if ref == "A1:F1" else ["filter: Vendored has no autoFilter over its header and rows"]
                 self.assertEqual(expected, book_findings(book))
 
@@ -216,7 +215,7 @@ class Records(unittest.TestCase):
         for change in ({"TargetMode": "External"}, {"Type": "other"}, {"Target": "../../xl/" + part},
                        {"Target": part + "?q"}, {"Target": part + "#id"}):
             with self.subTest(**change), self.assertRaises(ValueError):
-                xlsx.filtered(swapped_parts(sheets, "A1:F1", **change))
+                xlsx.read_with_filters(swapped_parts(sheets, "A1:F1", **change))
 
     def test_wrong_header_and_short_row(self):
         self.red("sheets: Vendored has no header", planted(lambda b: b["Vendored"].__setitem__(0, ["SYMBOL"])))
