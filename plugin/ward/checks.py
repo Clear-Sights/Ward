@@ -734,10 +734,6 @@ def _resolved_location(file_path: str, cwd: str) -> tuple[PurePosixPath, Optiona
     return target, target.parts[:len(root.parts)] != root.parts
 
 
-def _resolves_outside_cwd(file_path: str, cwd: str) -> Optional[bool]:
-    return _resolved_location(file_path, cwd)[1]
-
-
 def _is_under(root: PurePosixPath, target: PurePosixPath) -> bool:
     if not root.is_absolute():
         return False
