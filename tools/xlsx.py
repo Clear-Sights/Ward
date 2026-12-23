@@ -1,18 +1,14 @@
-#!/usr/bin/env python3
-"""xlsx.py: read and write .xlsx workbooks with the standard library only.
-  python3 xlsx.py --xlsx FILE    print each sheet as `## sheet` and its rows, tab-separated
-  read_xlsx(path) -> [(sheet, [row, ...])]    write_xlsx(path, [(sheet, rows)])  same rows, same bytes
-  filtered(path) -> {sheet: autoFilter ref}
-Copied from Clear-Sights/hub-reborn check.py."""
-import posixpath
-import re
-import sys
-import zipfile
+"""Read and write workbooks (.xlsx), standard library only. The one copy to change is Clear-Sights/Hub-Reborn code/xlsx.py.
+  python3 xlsx.py --xlsx FILE    print each sheet as `## sheet` and its rows, tab-separated"""
+import hashlib, posixpath, re, sys, zipfile
+from io import BytesIO
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 RNS = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+SEEN = {}   # a workbook's rows and filters by its digest: several checks read the same one
 
 
 def col(ref):
@@ -21,134 +17,102 @@ def col(ref):
         n = n * 26 + ord(ch) - 64
     return n - 1
 
-
-def read_xlsx(path):
-    """[(sheet name, [row, ...])] in workbook order, from a .xlsx, standard library only."""
-    return _read_xlsx(path, read_filters=False)[0]
+def letters(n):
+    return (letters((n - 1) // 26) if n > 26 else '') + chr(65 + (n - 1) % 26)
 
 
-def read_xlsx_with_filters(path):
-    """Return (sheets, filters) from one pass over the workbook."""
-    return _read_xlsx(path)
+def read_xlsx(book, only=None):
+    """[(sheet name, [row, ...])] in workbook order, from a path, bytes or an open file; only the sheet `only` when given."""
+    return read_with_filters(book, only)[0]
+
+def read_with_filters(book, only=None):
+    """The sheets as read_xlsx gives them, and {sheet name: autoFilter ref}, from one read of the workbook."""
+    if hasattr(book, 'seek'):
+        book.seek(0)
+        book = book.read()
+    data = book if isinstance(book, bytes) else Path(book).read_bytes()
+    if (key := (hashlib.sha256(data).digest(), only)) not in SEEN:
+        SEEN[key] = parse(BytesIO(data), only)
+    sheets, filters = SEEN[key]
+    return [(n, [list(r) for r in rows]) for n, rows in sheets], dict(filters)
 
 
-def filtered(path):
-    """{sheet name: autoFilter ref} of a .xlsx."""
-    return _read_xlsx(path, read_rows=False)[1]
+def member(rel):
+    """The part a worksheet relationship points at; a target outside the workbook is refused."""
+    t = rel.get('Target', '')
+    part = posixpath.normpath(t[1:] if t.startswith('/') else 'xl/' + re.sub(r'^(\./)*(xl/)?', '', t))
+    if (rel.get('TargetMode', 'Internal') != 'Internal' or rel.get('Type', RNS[1:-1] + '/worksheet') != RNS[1:-1] + '/worksheet'
+            or re.search(r'//|[:?#\\]', t) or posixpath.basename(t) in ('', '.', '..') or part.partition('/')[0] == '..'):
+        raise ValueError('not a worksheet of this workbook: %r' % t)
+    return part
 
 
-def _worksheet_path(rel):
-    """Resolve an internal worksheet target relative to xl/workbook.xml."""
-    target = rel.get('Target', '')
-    if (rel.get('Type') != RNS[1:-1] + '/worksheet' or rel.get('TargetMode', 'Internal') != 'Internal'
-            or target.startswith('//') or any(c in target for c in ':?#\\')
-            or target.rsplit('/', 1)[-1] in ('', '.', '..')):
-        raise ValueError(f"Invalid worksheet relationship {rel.get('Id')!r}")
-    # Keep package-absolute names and the existing xl/ spelling. Normalize without
-    # a leading slash so an attempt to climb above the archive root stays visible.
-    path = target.removeprefix('/') if target.startswith(('/', 'xl/')) else 'xl/' + target
-    path = posixpath.normpath(path)
-    if path == '..' or path.startswith('../'):
-        raise ValueError(f"Worksheet target {target!r} is outside the package")
-    return path
-
-
-def _read_xlsx(path, *, read_rows=True, read_filters=True):
-    def text_runs(element):
-        return ''.join(t.text or '' for t in element.iter(NS + 't'))
-
-    with zipfile.ZipFile(path) as z:
+def parse(file, only):
+    with zipfile.ZipFile(file) as z:
         def xml(n):
             return ET.fromstring(z.read(n))
-        shared = [text_runs(si) for si in xml('xl/sharedStrings.xml')] \
-            if read_rows and 'xl/sharedStrings.xml' in z.namelist() else []
-        relationships = {r.get('Id'): r for r in xml('xl/_rels/workbook.xml.rels')}
-        out, filters = [], {}
+
+        def text(node):
+            return ''.join(''.join(t.itertext()) for t in node.iter(NS + 't'))
+        shared = [text(si) for si in xml('xl/sharedStrings.xml')] if 'xl/sharedStrings.xml' in z.namelist() else []
+        rels = {r.get('Id'): r for r in xml('xl/_rels/workbook.xml.rels')}
+        sheets, filters = [], {}
         for sh in xml('xl/workbook.xml').find(NS + 'sheets'):
-            name = sh.get('name')
-            sheet = xml(_worksheet_path(relationships[sh.get(RNS + 'id')]))
-            if read_filters:
-                f = sheet.find(NS + 'autoFilter')
-                if f is not None:
-                    filters[name] = f.get('ref')
-            if not read_rows:
+            if only and sh.get('name') != only:
                 continue
-            rows = []
+            sheet, rows = xml(member(rels[sh.get(RNS + 'id')])), []
+            if (f := sheet.find(NS + 'autoFilter')) is not None:
+                filters[sh.get('name')] = f.get('ref')
             for r in sheet.iter(NS + 'row'):
                 cells = []
                 for c in r.iter(NS + 'c'):
-                    i = col(c.get('r'))
+                    i, v = col(c.get('r')), c.find(NS + 'v')
                     cells += [''] * (i - len(cells) + 1)
-                    v = c.find(NS + 'v')
-                    if c.get('t') == 's':
-                        cells[i] = shared[int(v.text)]
-                    elif c.get('t') == 'inlineStr':
-                        cells[i] = text_runs(c)
-                    elif v is not None:
-                        cells[i] = ''.join(v.itertext())
+                    cells[i] = shared[int(v.text)] if c.get('t') == 's' else text(c) if c.get('t') == 'inlineStr' \
+                        else '' if v is None else ''.join(v.itertext())
                 rows.append(cells)
-            out.append((name, rows))
-        return out, filters
+            sheets.append((sh.get('name'), rows))
+        return sheets, filters
 
 
-def write_xlsx(path, sheets, filters=True):
-    """Write [(name, rows)] as .xlsx: stored, fixed timestamps, so the same rows give the same bytes."""
-    def column(number):
-        letters = ''
-        while number:
-            number, digit = divmod(number - 1, 26)
-            letters = chr(65 + digit) + letters
-        return letters
-
-    def sheet(rows, auto_filter):
-        body = ''.join('<row r="%d">%s</row>' % (n, ''.join(
-            '<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (column(j), n, escape(v))
-            for j, v in enumerate(r, 1))) for n, r in enumerate(rows, 1))
-        return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="%s"><sheetData>%s'
-                '</sheetData>%s</worksheet>' % (NS[1:-1], body, auto_filter))
-
-    names, worksheets = [], []
-    for i, (name, rows) in enumerate(sheets):
-        auto_filter = ''
-        if filters and rows and rows[0]:
-            end = column(len(rows[0])), len(rows)
-            auto_filter = '<autoFilter ref="A1:%s%d"/>' % end
-            names.append('<definedName name="_xlnm._FilterDatabase" localSheetId="%d" hidden="1">\'%s\'!$A$1:$%s$%d</definedName>'
-                         % (i, escape(name.replace("'", "''")), *end))
-        worksheets.append(('xl/worksheets/sheet%d.xml' % (i + 1), sheet(rows, auto_filter)))
-
+def write_xlsx(book, sheets, filters=True):
+    """Write [(name, rows)] to a path or an open file: deflated, fixed timestamps, so the same rows give the same bytes."""
     head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-    r = 'http://schemas.openxmlformats.org/package/2006/relationships'
-    o = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-    files = [('[Content_Types].xml', head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-              '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-              '<Default Extension="xml" ContentType="application/xml"/>'
-              '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-              + ''.join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' % i
-                        for i in range(1, len(sheets) + 1)) + '</Types>'),
-             ('_rels/.rels', head + '<Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/officeDocument" Target="xl/workbook.xml"/></Relationships>' % (r, o)),
+    office = 'application/vnd.openxmlformats-officedocument.spreadsheetml.%s+xml'
+    pkg, parts, names = 'http://schemas.openxmlformats.org/package/2006/', [], []
+    for i, (name, rows) in enumerate(sheets):
+        body, span = ''.join('<row r="%d">%s</row>' % (n, ''.join(
+            '<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (letters(j), n, escape(v, {'\r': '&#13;'}))
+            for j, v in enumerate(r, 1))) for n, r in enumerate(rows, 1)), ''
+        if filters and rows and rows[0]:   # an empty sheet has nothing to filter
+            last = letters(len(rows[0])), len(rows)
+            span = '<autoFilter ref="A1:%s%d"/>' % last
+            names.append('<definedName name="_xlnm._FilterDatabase" localSheetId="%d" hidden="1">\'%s\'!$A$1:$%s$%d</definedName>'
+                         % (i, escape(name.replace("'", "''")), *last))
+        parts.append(('xl/worksheets/sheet%d.xml' % (i + 1), head + '<worksheet xmlns="%s"><sheetData>%s</sheetData>%s</worksheet>' % (NS[1:-1], body, span)))
+    ids = range(1, len(sheets) + 1)
+    files = [('[Content_Types].xml', head + '<Types xmlns="%scontent-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+              '<Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="%s"/>%s</Types>' % (
+                  pkg, office % 'sheet.main', ''.join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="%s"/>' % (i, office % 'worksheet') for i in ids))),
+             ('_rels/.rels', head + '<Relationships xmlns="%srelationships"><Relationship Id="rId1" Type="%s/officeDocument" Target="xl/workbook.xml"/></Relationships>' % (pkg, RNS[1:-1])),
              ('xl/workbook.xml', head + '<workbook xmlns="%s" xmlns:r="%s"><sheets>%s</sheets>%s</workbook>' % (
-                 NS[1:-1], o, ''.join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(n, {'"': '&quot;'}), i, i)
-                                      for i, (n, _) in enumerate(sheets, 1)),
+                 NS[1:-1], RNS[1:-1], ''.join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (escape(n, {'"': '&quot;'}), i, i) for i, (n, _) in zip(ids, sheets)),
                  '<definedNames>%s</definedNames>' % ''.join(names) if names else '')),
-             ('xl/_rels/workbook.xml.rels', head + '<Relationships xmlns="%s">%s</Relationships>' % (r, ''.join(
-                 '<Relationship Id="rId%d" Type="%s/worksheet" Target="worksheets/sheet%d.xml"/>' % (i, o, i)
-                 for i in range(1, len(sheets) + 1))))]
-    with zipfile.ZipFile(path, 'w', zipfile.ZIP_STORED) as z:
-        for name, data in files + worksheets:
-            z.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), data)
+             ('xl/_rels/workbook.xml.rels', head + '<Relationships xmlns="%srelationships">%s</Relationships>' % (pkg, ''.join(
+                 '<Relationship Id="rId%d" Type="%s/worksheet" Target="worksheets/sheet%d.xml"/>' % (i, RNS[1:-1], i) for i in ids)))]
+    with zipfile.ZipFile(book, 'w') as z:
+        for name, data in files + parts:
+            z.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
 
 
-def show_xlsx(path):
-    for name, rows in read_xlsx(path):
+def show_xlsx(book):
+    for name, rows in read_xlsx(book):
         print('## ' + name)
         for r in rows:
             print('\t'.join(c.replace('\t', ' ').replace('\n', '\\n') for c in r))
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == '--xlsx':
-        show_xlsx(sys.argv[2])
-    else:
-        print(__doc__)
-        sys.exit(2)
+    if len(sys.argv) != 3 or sys.argv[1] != '--xlsx':
+        sys.exit(__doc__)
+    show_xlsx(sys.argv[2])
