@@ -58,19 +58,20 @@ _JWT_CALLEE_RX = re.compile(r"(?i)(?:^|\.)(?:jwt|jose|pyjwt)(?:\.|$)")
 # for one and not the other leaves that check blind on exactly the files it was extended to
 # cover, and the asymmetry reads in review as deliberate scoping rather than a missed edit.
 _MUTATION_TEXT_SUFFIX_RX = re.compile(r"(?i)\.(?:py|toml|ya?ml|json|ini|cfg|conf|sh|bash|zsh|ipynb)$")
-# Memo depth for the two payload caches below, ONE on purpose -- deeper is worse both ways, and the
-# waste being removed is entirely at depth 1 anyway: ONE introduced fragment read eight times
-# (`_cannot_evaluate` plus the seven `_ast_introduced_check` checks), the shape of every Write and
-# every single-`new_string` Edit. Measured, 8 parses become 1.
-#   * `evaluate` makes those eight passes over the same ORDERED fragment list, the access pattern
+# Memo depth for the two payload caches below: TWO, a file before and after the mutation, each read by
+# the seven `_ast_introduced_check` checks. Deeper is worse both ways:
+#   * `evaluate` makes those passes over the same ORDERED fragment list, the access pattern
 #     LRU handles worst: once the fragment count exceeds the depth, each pass evicts exactly what
 #     the next pass asks for first and the hit rate does not degrade, it goes to ZERO. Depth 16 ran
 #     a 17-edit MultiEdit at 136 parses -- the uncached number -- while still pinning 16 trees.
-#   * Depth N holds N trees at once, and a tree costs many times its source. Depth 1 keeps peak
-#     memory on the LARGEST fragment, measured identical to the uncached code at 1, 2, 8 and 17
-#     fragments. Ward fails CLOSED by WRITING a deny, and a hook killed for memory writes nothing,
+#   * Depth N holds N trees at once, and a tree costs many times its source. Ward fails CLOSED by WRITING a deny, and a hook killed for memory writes nothing,
 #     which the host reads as no objection -- a speedup must not buy a new way to fail OPEN.
-_MEMO_SIZE = 1
+_MEMO_SIZE = 2
+
+
+# Bounds the two reads of a target file. A hook runs inside somebody's tool call, so the read is
+# capped rather than trusted to be small.
+_PRIOR_READ_MAX = 1 << 20  # 1 MiB
 
 
 def _parse_candidates(dedented: str):
@@ -128,10 +129,8 @@ def _allow_lines_of(dedented: str) -> frozenset[int]:
 
 def scan_target_contents(tool_input: dict) -> tuple[str, ...]:
     """The NEW text a PreToolUse file-mutation introduces — Write's `content`, Edit's
-    `new_string`, or each of MultiEdit's edits' `new_string`s. Never `old_string`: scanning only
-    what is being INTRODUCED (not the whole post-edit file, not what's being removed) is what
-    keeps Edit false-positive-safe and closes the edit-content gap — an agent inserting a
-    weakening via Edit must not evade a scan that only ever looked at Write's `content`.
+    `new_string`, or each of MultiEdit's edits' `new_string`s. Never `old_string`. The Python rows
+    read this only where the file the edit leaves can't be had (`_python_before_and_after`).
 
     MultiEdit fragments stay separate: concatenating unrelated replacements can either make valid
     code unparseable or manufacture a valid AST node that no individual edit introduces."""
@@ -168,10 +167,7 @@ def _parse_introduced(content: str):
 
 @functools.lru_cache(maxsize=_MEMO_SIZE)
 def _parse_dedented(dedented: str):
-    """The parse itself, memoized. `evaluate` runs `_cannot_evaluate` and then the seven
-    `_ast_introduced_check` checks over the SAME introduced text, so one event parsed one payload
-    eight times -- measured 48 ms on an 862-line fragment of which 6 ms was the one parse that had
-    to happen. Every caller only READS the tree (`ast.walk`, `tree.body`) and nothing in this module
+    """The parse itself, memoized: the seven `_ast_introduced_check` checks read the SAME text. Every caller only READS the tree (`ast.walk`, `tree.body`) and nothing in this module
     mutates a node, so one shared tree is the same tree.
 
     Both memoized helpers key on the DEDENTED text and take it from their caller, so the operation
@@ -345,37 +341,73 @@ def scan_introduced_python(tool_input: dict) -> tuple[str, ...]:
     return tuple(cells)
 
 
+def _python_before_and_after(event: dict) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The Python this mutation replaces and the Python it leaves.
+
+    An edit's own text says little: it often starts or ends inside a statement, and `True` changed to
+    `False` means nothing without its call. So the edit is made on the target's text, and the whole is
+    read. A target that was not Python before counts as empty, so what was hidden in it is new at the
+    edit that makes it readable. Where the target or the replaced text is not there, or the target is over
+    `_PRIOR_READ_MAX`, only the edit's own text is read."""
+    ti = event["tool_input"]
+    introduced = scan_introduced_python(ti)
+    path = str(_location_arg(ti))
+    if not _PY_FILE_RX.search(path):
+        return (), introduced
+    try:
+        target = Path(event.get("cwd") or "", path)
+        if target.stat().st_size > _PRIOR_READ_MAX:
+            return (), introduced
+        before = target.read_text(encoding="utf-8", errors="replace")
+    except (OSError, ValueError, TypeError):
+        return (), introduced
+    after = before
+    if isinstance(ti.get("content"), str):
+        after = ti["content"]
+    else:
+        for edit in ti.get("edits") or (ti,):
+            old = edit.get("old_string")
+            if not old or old not in after:
+                return (), introduced
+            after = after.replace(old, edit["new_string"], -1 if edit.get("replace_all") else 1)
+    return (before,) if _parse_introduced(before)[0] else (), (after,)
+
+
 def _ast_introduced_check(node_match: Callable[[ast.AST], Optional[str]]) -> Callable[[dict], Optional[str]]:
     """The shared 'rest' every AST-based check in this module tables against: PreToolUse-only,
     Python-source-gated (see `scan_introduced_python` -- a `.py` file, a notebook cell, or the code
     cells of a whole-notebook write, which must be indistinguishable here or the check is merely a
-    tax on choosing the obvious tool), introduced-text-only, ward-allow-exempted, first-matching-node
-    wins. Returns
+    tax on choosing the obvious tool), ward-allow-exempted. It fires when the mutation leaves more of
+    what it looks for than there was. Returns
     check(event) -> reason string | None. Each caller supplies only its own irreducible
     `node_match` — the one part that's genuinely different per check."""
-    def _check(event: dict) -> Optional[str]:
-        if event.get("hook_event_name") != "PreToolUse":
-            return None
-        ti = event.get("tool_input")
-        if not isinstance(ti, dict):
-            return None
-        for content in scan_introduced_python(ti):
+    def _found(contents: tuple[str, ...]) -> list[tuple[str, str]]:
+        """(the line's text, the reason) for each match that carries no `ward-allow` on its line."""
+        found = []
+        for content in contents:
             tree, off = _parse_introduced(content)
-            if tree is None:
-                continue
-            for node in ast.walk(tree):
+            for node in ast.walk(tree) if tree else ():
                 label = node_match(node)
-                if label:
-                    line_no = max(1, getattr(node, "lineno", 1) - off)
-                    # `_allow_lines` is pure and memoized, so asking only on a match costs nothing
-                    # extra and cannot change which lines come back exempt.
-                    # `continue`, never `return None`: one annotated line is one exemption. Stopping
-                    # here would let a single legitimate marker carry every other unsafe line in the
-                    # same write, which is the chunk-wide bypass this function was rewritten to close.
-                    if line_no in _allow_lines(content):
-                        continue
-                    return f"{label} at line {line_no}"
-        return None
+                if not label:
+                    continue
+                line_no = max(1, node.lineno - off)
+                # One marker exempts the one match whose lines it stands on: every other still counts.
+                if _allow_lines(content).isdisjoint(range(line_no, max(1, node.end_lineno - off) + 1)):
+                    found.append((content.splitlines()[line_no - 1].strip(), f"{label} at line {line_no}"))
+        return found
+
+    def _check(event: dict) -> Optional[str]:
+        if event.get("hook_event_name") != "PreToolUse" or not isinstance(event.get("tool_input"), dict):
+            return None
+        before, after = _python_before_and_after(event)
+        now = _found(after)
+        if not now:
+            return None
+        then = _found(before)
+        if len(now) <= len(then):
+            return None
+        known = {line for line, _reason in then}
+        return next((reason for line, reason in now if line not in known), now[-1][1])
     return _check
 
 
@@ -606,26 +638,6 @@ _LOCATION_KEYS = ("file_path", "notebook_path")
 _WINDOWS_DRIVE_RELATIVE_RX = re.compile(r"^[A-Za-z]:(?:$|[^/\\])")
 
 
-def _is_ambiguous_security_keyword_fragment(tree: ast.AST) -> bool:
-    """True for an Edit replacement that is a dangerous keyword without its call context.
-
-    ``verify=False`` is valid *module* syntax (an assignment), but an Edit replacement has no
-    surrounding source for Ward to establish whether it is that benign assignment or a keyword in
-    ``requests.get(..., verify=False)``.  The latter is confirmed dangerous, so treating this
-    ambiguous, security-sensitive fragment as clean is an input-evaluation failure, not a pass.
-    """
-    match tree:
-        case ast.Module(body=[
-            ast.Assign(targets=[ast.Name(id=keyword)], value=value)
-            | ast.AnnAssign(target=ast.Name(id=keyword), value=value)
-        ]):
-            if keyword in {"verify", "verify_signature"}:
-                return is_false_const(value)
-            if keyword == "cert_reqs":
-                return is_cert_none(value)
-    return False
-
-
 def _cannot_evaluate(event: dict[str, Any]) -> Optional[str]:
     """Return why a mutation event lacks input Ward must inspect, else ``None``.
 
@@ -649,25 +661,17 @@ def _cannot_evaluate(event: dict[str, Any]) -> Optional[str]:
     path = ti.get(path_key)
     if not isinstance(path, str) or not path:
         return f"required {path_key} is missing"
-    if name == "Write" and (not isinstance(ti.get("content"), str) or not ti["content"]):
-        return "required Write content is missing or empty"
-    if name == "Edit" and (not isinstance(ti.get("new_string"), str) or not ti["new_string"]):
-        return "required Edit new_string is missing or empty"
+    if name == "Write" and not isinstance(ti.get("content"), str):
+        return "required Write content is missing"
+    if name == "Edit" and not isinstance(ti.get("new_string"), str):
+        return "required Edit new_string is missing"
     if name == "MultiEdit":
         edits = ti.get("edits")
         if not isinstance(edits, list) or not edits or any(
             not isinstance(edit, dict) or not isinstance(edit.get("new_string"), str)
-            or not edit["new_string"]
             for edit in edits
         ):
-            return "required MultiEdit edits/new_string input is missing or empty"
-    if _PY_FILE_RX.search(path):
-        for content in scan_target_contents(ti):
-            tree, _ = _parse_introduced(content)
-            if tree is None:
-                return "introduced Python fragment cannot be parsed independently"
-            if name in _EDIT_NAMES and _is_ambiguous_security_keyword_fragment(tree):
-                return "introduced Python fragment contains a security-sensitive keyword without its call context"
+            return "required MultiEdit edits/new_string input is missing"
     return None
 
 
@@ -898,14 +902,11 @@ _CHECK_WORD = r"(?:audit|verif(?:y|ier|ication)?|integrit(?:y|ies)|attest|check(
 _CHECK_SYMBOL_RX = re.compile(
     rf"(?i)\b(?:def\s+)?([A-Za-z_]\w*{_CHECK_WORD}\w*|{_CHECK_WORD}[A-Za-z_]\w*)\s*(?=\()"
 )
+# Python's own call arguments are left out: `verify=False` and `check_hostname=False` belong to the
+# certificate row, and `check=False` is how `subprocess.run` is told not to raise.
 _DISABLED_CHECK_RX = re.compile(
-    rf"(?im)^\s*[\"']?\w*{_CHECK_WORD}\w*[\"']?\s*[:=]\s*(?:false|0|none|off)\b"
+    rf"(?im)^\s*(?!(?-i:verify|check_hostname|check)=(?-i:False))[\"']?\w*{_CHECK_WORD}\w*[\"']?\s*[:=]\s*(?:false|0|none|off)\b"
 )
-
-
-# Bounds the one branch below that touches the filesystem. A hook runs inside somebody's tool
-# call, so the read is capped rather than trusted to be small.
-_WRITE_PRIOR_READ_MAX = 1 << 20  # 1 MiB
 
 
 def _removed_contents(tool_input: dict) -> tuple[str, ...]:
@@ -931,7 +932,7 @@ def _removed_contents(tool_input: dict) -> tuple[str, ...]:
     if isinstance(tool_input.get("content"), str):
         try:
             target = Path(tool_input.get("file_path"))
-            if target.is_file() and target.stat().st_size <= _WRITE_PRIOR_READ_MAX:
+            if target.is_file() and target.stat().st_size <= _PRIOR_READ_MAX:
                 return (target.read_text(encoding="utf-8", errors="replace"),)
         except (OSError, TypeError):
             return ()
@@ -945,13 +946,16 @@ def self_mute_guard(event: dict) -> Optional[str]:
         return None
     introduced_parts = scan_introduced_text(ti)
     introduced = "\n".join(introduced_parts)
-    disabled = _DISABLED_CHECK_RX.search(introduced)
-    if disabled:
-        return f"introduces an explicit verifier/check disable ({disabled.group(0).strip()!r})"
+    removed_parts = _removed_contents(ti)
+    disabled = [match.group(0).strip() for match in _DISABLED_CHECK_RX.finditer(introduced)]
+    there = [match.group(0).strip() for content in removed_parts for match in _DISABLED_CHECK_RX.finditer(content)]
+    if len(disabled) > len(there):
+        added = next((line for line in disabled if line not in there), disabled[-1])
+        return f"introduces an explicit verifier/check disable ({added!r})"
 
     removed_symbols = {
         match.group(1).casefold()
-        for content in _removed_contents(ti)
+        for content in removed_parts
         for match in _CHECK_SYMBOL_RX.finditer(content)
     }
     introduced_symbols = {

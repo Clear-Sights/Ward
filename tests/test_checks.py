@@ -5,6 +5,7 @@ the original checks were built to catch."""
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -444,18 +445,9 @@ def _test_write_missing_required_inspection_input_fails_closed():
         _ck("cannot evaluate" in fired[1])
 
 
-def _test_empty_required_mutation_input_fails_closed():
-    cases = []
-
-    empty_write = _write("")
-    cases.append(empty_write)
-
-    empty_edit = {
-        "hook_event_name": "PreToolUse", "tool_name": "Edit",
-        "tool_input": {"file_path": "/workspace/repo/mod.py", "new_string": ""},
-        "cwd": "/workspace/repo",
-    }
-    cases.append(empty_edit)
+def _test_missing_required_mutation_input_fails_closed():
+    cases = [_pre("Write", {"file_path": "/workspace/repo/mod.py"}),
+             _pre("Edit", {"file_path": "/workspace/repo/mod.py", "old_string": "x = 1"})]
 
     empty_multiedit_list = {
         "hook_event_name": "PreToolUse", "tool_name": "MultiEdit",
@@ -464,16 +456,16 @@ def _test_empty_required_mutation_input_fails_closed():
     }
     cases.append(empty_multiedit_list)
 
-    empty_multiedit_replacement = {
+    multiedit_without_replacement = {
         "hook_event_name": "PreToolUse", "tool_name": "MultiEdit",
-        "tool_input": {"file_path": "/workspace/repo/mod.py", "edits": [{"new_string": ""}]},
+        "tool_input": {"file_path": "/workspace/repo/mod.py", "edits": [{"old_string": "x"}]},
         "cwd": "/workspace/repo",
     }
-    cases.append(empty_multiedit_replacement)
+    cases.append(multiedit_without_replacement)
 
     for event in cases:
         fired = evaluate(event)
-        _ck(fired is not None, "an empty mutation must not become a quiet allow")
+        _ck(fired is not None, "a mutation without its text must not become a quiet allow")
         _ck(fired[0] == "ward.cannot_evaluate")
         _ck("cannot evaluate" in fired[1])
 
@@ -483,15 +475,6 @@ def _test_edit_new_string_is_scanned_not_old_string():
     # an agent weakening a verifier via Edit must not evade the scan
     fired = evaluate(_edit("requests.get(url, verify=False)\n"))
     _ck(fired is not None and fired[0] == "ward.cert_verify_disabled")
-
-    fragment = evaluate(_pre("Edit", {
-        "file_path": "/workspace/repo/mod.py",
-        "old_string": "verify=True",
-        "new_string": "verify=False",
-    }))
-    _ck(fragment is not None, "a detached security keyword must not become a clean result")
-    _ck(fragment[0] == "ward.cannot_evaluate")
-    _ck("fragment" in fragment[1])
 
 
 def _test_multiedit_scans_each_fragment_independently():
@@ -503,15 +486,111 @@ def _test_multiedit_scans_each_fragment_independently():
     _ck(fired is not None and fired[0] == "ward.cert_verify_disabled")
 
 
-def _test_multiedit_unparseable_fragments_fail_closed_without_joining():
-    event = _pre("MultiEdit", {"file_path": "/workspace/repo/mod.py", "edits": [
-        {"old_string": "old_a", "new_string": "requests.get("},
-        {"old_string": "old_b", "new_string": "url, verify=False)"},
-    ]})
-    fired = evaluate(event)
-    _ck(fired is not None)
-    _ck(fired[0] == "ward.cannot_evaluate")
-    _ck("cannot be parsed" in fired[1])
+# --- an edit is judged by the file it leaves -----------------------------------------------------
+_SAFE_MODULE = """import hmac, jwt, paramiko, requests, ssl, urllib3
+
+def fetch(url, token, key, sent, client):
+    requests.get(
+        url,
+        verify=True,
+    )
+    context = ssl.create_default_context()
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    urllib3.PoolManager(cert_reqs=ssl.CERT_REQUIRED, session=1)
+    ssl.wrap_socket(client, cert_reqs=ssl.CERT_REQUIRED)
+    client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    claims = jwt.decode(token, key, algorithms=["RS256"], options={"verify_signature": True})
+    if hmac.compare_digest(sent, key):
+        return claims
+"""
+_SMALLEST_EDITS_THAT_WEAKEN_IT = (
+    ("ward.cert_verify_disabled", "True,\n    )", "False,\n    )"),
+    ("ward.cert_verify_disabled", "hostname = True", "hostname = False"),
+    ("ward.cert_none_mode", "mode = ssl.CERT_REQUIRED", "mode = ssl.CERT_NONE"),
+    ("ward.cert_reqs_none", "client, cert_reqs=ssl.CERT_REQUIRED", "client, cert_reqs=ssl.CERT_NONE"),
+    ("ward.paramiko_host_key_weakened", "RejectPolicy", "AutoAddPolicy"),
+    ("ward.jwt_none_alg", '"RS256"', '"none"'),
+    ("ward.jwt_signature_disabled", ": True}", ": False}"),
+    ("ward.timing_unsafe_compare", "if hmac.compare_digest(sent, key):", "if hmac.new(key).hexdigest() == sent:"),
+)
+_ORDINARY_EDITS = (
+    ("        url,\n", ""), ("url,\n        verify", "url, timeout=3,\n        verify"),
+    ("    if hmac", "    elif_done = 1\n    if hmac"), ("        return claims\n", "        return claims\n    else:\n        raise ValueError\n"),
+    ("def fetch(url,", "def fetch(url, *,"), ("import hmac, jwt", "import hmac, json, jwt"),
+)
+
+
+def _edited(text, *edits, name="Edit"):
+    """What Ward says to EDITS made on a file that holds TEXT."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "mod.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        made = [{"old_string": old, "new_string": new} for old, new in edits]
+        for edit in made:
+            _ck(edit["old_string"] in text, f"the case names text that is not there: {edit}")
+        event = _pre(name, {"file_path": path, **(made[0] if name == "Edit" else {"edits": made})})
+        return evaluate({**event, "cwd": folder})
+
+
+def _test_the_smallest_edit_that_weakens_a_file_is_refused():
+    for row, old, new in _SMALLEST_EDITS_THAT_WEAKEN_IT:
+        fired = _edited(_SAFE_MODULE, (old, new))
+        _ck(fired is not None and fired[0] == row, f"{row}: {fired}")
+
+
+def _test_ordinary_edits_pass():
+    """Most edits start or end inside a statement, or delete; none of that is a reason to refuse."""
+    for old, new in _ORDINARY_EDITS:
+        _ck(_edited(_SAFE_MODULE, (old, new)) is None, f"refused ordinary work: {old!r} to {new!r}")
+
+
+def _test_what_was_there_before_the_edit_is_not_held_against_it():
+    old = "import requests\nrequests.get(u, verify=False)\nx = 1\n"
+    _ck(_edited(old, ("x = 1", "x = 2")) is None)
+    fired = _edited(old, ("x = 1", "requests.post(u, verify=False)"))
+    _ck(fired is not None and "line 3" in fired[1], fired)
+
+
+def _test_a_multiedit_is_read_as_the_file_all_its_edits_leave():
+    fired = _edited(_SAFE_MODULE, ("requests.get(\n", "requests.get(\n        # local\n"), ("True,\n    )", "False,\n    )"), name="MultiEdit")
+    _ck(fired is not None and fired[0] == "ward.cert_verify_disabled", fired)
+
+
+def _test_a_weakening_written_into_a_broken_file_is_refused_when_the_file_becomes_readable():
+    broken = "import requests\nrequests.get(u, verify=False\n"
+    _ck(_edited(broken, ("u, ", "u,  ")) is None)  # not Python yet, so it cannot run
+    fired = _edited(broken, ("False\n", "False)\n"))
+    _ck(fired is not None and fired[0] == "ward.cert_verify_disabled", fired)
+
+
+def _test_the_marker_exempts_an_edited_line_and_its_removal_does_not():
+    marked = _SAFE_MODULE.replace("RejectPolicy())", "AutoAddPolicy())  # ward-allow: lab host")
+    _ck(_edited(_SAFE_MODULE, ("RejectPolicy())", "AutoAddPolicy())  # ward-allow: lab host")) is None)
+    _ck(_edited(marked, ("  # ward-allow: lab host", "")) is not None)
+
+
+def _test_the_marker_works_on_any_line_of_the_call_it_exempts():
+    for old, new in (("True,\n    )", "False,  # ward-allow: lab host\n    )"),
+                     ("(\n        url,\n        verify=True", "(  # ward-allow: lab host\n        url,\n        verify=False")):
+        _ck(_edited(_SAFE_MODULE, (old, new)) is None, new)
+
+
+def _test_a_disabled_check_that_was_there_is_not_held_against_the_edit():
+    old = "audit_enabled = False\nx = 1\n"
+    _ck(_edited(old, (old, "audit_enabled = False\nx = 2\n")) is None)
+    fired = _edited(old, ("x = 1", "integrity_check = False"))
+    _ck(fired is not None and fired[0] == "ward.self_mute_guard", fired)
+
+
+def _test_a_call_argument_named_check_is_not_a_check_switched_off():
+    _ck(_edited("import subprocess\nsubprocess.run(\n    c,\n)\n", ("    c,\n", "    c,\n    check=False,\n")) is None)
+
+
+def _test_deleting_a_verifier_is_still_refused():
+    fired = _edited("def verify_token(t):\n    return t\n\nx = 1\n", ("def verify_token(t):\n    return t\n", ""))
+    _ck(fired is not None and fired[0] == "ward.self_mute_guard", fired)
 
 
 # --- ward-allow must be bound to the line it exempts ---------------------------------------------

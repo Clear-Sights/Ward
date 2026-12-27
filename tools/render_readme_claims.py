@@ -45,13 +45,13 @@ def generated() -> dict[str, str]:
         "quickstart-checks":
             f"Ward is a Claude Code `PreToolUse` plugin: an ordered {rows}-row table of exact denials over the\n"
             "pending tool call. A match denies with a citation and a retry hint, and so does a\n"
-            "change it cannot read; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.",
+            "call that arrives without its path or text; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.",
         "checks-heading":
             f"The ordered `CHECKS` table in [plugin/ward/checks.py](plugin/ward/checks.py) contains these {rows} rows. The first\n"
             "matching row wins.",
         "contiguous-checks":
             f"The {contiguous} rows from `ward.timing_unsafe_compare` through\n"
-            "`ward.paramiko_host_key_weakened` parse only newly introduced Python, in a `.py` file or a notebook code cell. The other\n"
+            "`ward.paramiko_host_key_weakened` parse Python: a `.py` file as the change leaves it, or a notebook code cell. The other\n"
             f"{rows - contiguous} use path text, serialized outbound payloads, or introduced-versus-removed mutation text.",
         "dispatch-image":
             "<picture>\n"
@@ -60,8 +60,7 @@ def generated() -> dict[str, str]:
             "</picture>",
         "preflight-checks":
             f"Before the {rows} rows, a separate `ward.cannot_evaluate` preflight denies a file mutation whose\n"
-            "required path or introduced text is missing, empty, independently unparseable Python, or an\n"
-            "ambiguous detached security keyword. Malformed input or a shim that cannot start also produces a\n"
+            "required path or introduced text is missing. Malformed input or a shim that cannot start also produces a\n"
             "fail-closed denial, as does an internal dispatcher error while a `PreToolUse` check is due to run.",
         "suite-output":
             "$ python3 -m unittest discover -s tests\n"

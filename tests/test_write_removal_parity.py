@@ -80,7 +80,7 @@ class WriteAndEditReachTheSameVerdict(unittest.TestCase):
         from ward import checks
         big = self.dir / "big.py"
         big.write_text(WITH_VERIFIER + "# pad\n" * 200_000, encoding="utf-8")
-        self.assertGreater(big.stat().st_size, checks._WRITE_PRIOR_READ_MAX)
+        self.assertGreater(big.stat().st_size, checks._PRIOR_READ_MAX)
         self.assertIsNone(
             self._verdict(_pre("Write", {"file_path": str(big), "content": WITHOUT})))
 

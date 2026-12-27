@@ -25,7 +25,7 @@ Ward sits before the act: the call is denied with a citation and a retry hint be
 <!-- BEGIN GENERATED quickstart-checks -->
 Ward is a Claude Code `PreToolUse` plugin: an ordered 11-row table of exact denials over the
 pending tool call. A match denies with a citation and a retry hint, and so does a
-change it cannot read; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.
+call that arrives without its path or text; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.
 <!-- END GENERATED quickstart-checks -->
 
 Ward requires Python 3.11 or newer and has no Python package dependencies. Install it:
@@ -65,7 +65,7 @@ matching row wins.
 | Row | Denies |
 |---|---|
 | `ward.forbidden_location` | Write, Edit, MultiEdit, or NotebookEdit path text that falls outside `cwd` under the row's lexical policy, enters a protected system or credential location, or names a shell startup or credential file. |
-| `ward.timing_unsafe_compare` | Introduced Python `==` or `!=` comparisons involving a `.digest()`/`.hexdigest()` call or an identifier matching Ward's HMAC/hexdigest/signature/CSRF/OTP/passphrase/nonce grammar, apart from direct sentinel comparisons. |
+| `ward.timing_unsafe_compare` | Python `==` or `!=` comparisons involving a `.digest()`/`.hexdigest()` call or an identifier matching Ward's HMAC/hexdigest/signature/CSRF/OTP/passphrase/nonce grammar, apart from direct sentinel comparisons. |
 | `ward.jwt_none_alg` | A jwt/jose/pyjwt `decode` call whose literal `algorithms` collection contains `"none"`. |
 | `ward.jwt_signature_disabled` | A jwt/jose/pyjwt `decode` call with literal `verify=False` or literal `verify_signature=False` options. |
 | `ward.cert_verify_disabled` | A `._create_unverified_context` attribute, assignment of literal `False` to `.check_hostname`, or literal `verify=False`/`check_hostname=False` on a recognized TLS-related call. |
@@ -78,7 +78,7 @@ matching row wins.
 
 <!-- BEGIN GENERATED contiguous-checks -->
 The 7 rows from `ward.timing_unsafe_compare` through
-`ward.paramiko_host_key_weakened` parse only newly introduced Python, in a `.py` file or a notebook code cell. The other
+`ward.paramiko_host_key_weakened` parse Python: a `.py` file as the change leaves it, or a notebook code cell. The other
 4 use path text, serialized outbound payloads, or introduced-versus-removed mutation text.
 <!-- END GENERATED contiguous-checks -->
 
@@ -119,8 +119,7 @@ protocol shapes:
 
 <!-- BEGIN GENERATED preflight-checks -->
 Before the 11 rows, a separate `ward.cannot_evaluate` preflight denies a file mutation whose
-required path or introduced text is missing, empty, independently unparseable Python, or an
-ambiguous detached security keyword. Malformed input or a shim that cannot start also produces a
+required path or introduced text is missing. Malformed input or a shim that cannot start also produces a
 fail-closed denial, as does an internal dispatcher error while a `PreToolUse` check is due to run.
 <!-- END GENERATED preflight-checks -->
 These are wiring/input failures, not extra rows in the `CHECKS` table.
@@ -155,8 +154,8 @@ judges — not its taste — decides its direction.
 
 ## Allow an intentional match
 
-The seven introduced-Python rows accept a narrow, auditable escape hatch: put a tokenized Python
-comment containing `ward-allow: <reason>` on the same source line as the matched AST node. The
+The seven Python rows accept a narrow, auditable escape hatch: put a Python comment containing
+`ward-allow: <reason>` on one of the lines of the matched call or comparison. The
 annotation is written by the same agent Ward constrains, so it is an audit trail, not a control —
 the recorded reason is what a reviewer inspects afterward, not a boundary Ward enforces (the same
 trust boundary [SECURITY.md](SECURITY.md) states for every allow: never a safety verdict).
@@ -165,8 +164,8 @@ trust boundary [SECURITY.md](SECURITY.md) states for every allow: never a safety
 requests.get(url, verify=False)  # ward-allow: local fixture exercises an unverified endpoint
 ```
 
-A bare `ward-allow`, a string or docstring mention, or a comment on another line does not exempt the
-match. One annotated line does not exempt another. The path, outbound-secret, self-mute, integrity-
+A bare `ward-allow`, a string or docstring mention, or a comment outside the match does not exempt it.
+One marker does not exempt another match. The path, outbound-secret, self-mute, integrity-
 suppression, and cannot-evaluate denials do not honor this annotation.
 
 ## Defeats we measured and closed
@@ -180,7 +179,7 @@ here because a defeat that lives only in a module docstring persuades nobody who
   exempted every check on every other line. Measured before the fix: a `verify=False` call went
   from DENIED to allowed with one unrelated string added above it, and a comment on a different
   line did the same. After: the marker is tokenized, so only a real Python comment counts, and it
-  is bound to its own line — one annotated line does not exempt another. If the introduced text
+  is bound to the match it stands on — one marker does not exempt another match. If the text
   cannot be tokenized, nothing is exempt: a check fires rather than being silently disarmed.
 - **Equality, never substring.** The same incident is the same lesson `_parse_introduced` already
   encodes for the checks themselves, and the one Makoto's `location_match` states outright: a raw
@@ -192,9 +191,9 @@ here because a defeat that lives only in a module docstring persuades nobody who
 Ward is act-only. It evaluates the current pending `PreToolUse` event and keeps no state or history;
 it does not judge statements, sequences, intent, or post-execution outcomes.
 
-- Python inspection covers only introduced text, in a `.py` file or a notebook's code cells: Write
-  `content`, Edit `new_string`, NotebookEdit `new_source`, and each MultiEdit `new_string`
-  independently.
+- The seven Python rows read a `.py` file as the change would leave it, and fire when it holds more of
+  what they look for than before; what was there already is not held against the change. In a notebook
+  they read the code cells the change brings.
 - The location row normalizes path text lexically. It does not resolve symlinks, inspect mounts, open
   the target, or provide filesystem confinement. Host-designated Claude plan storage is the row's
   sanctioned out-of-`cwd` case unless the path independently matches an earlier protected-location
@@ -227,7 +226,7 @@ Run the standard-library suite from the repository root:
 <!-- BEGIN GENERATED suite-output -->
 $ python3 -m unittest discover -s tests
 ...
-Ran 180 tests in <elapsed>s
+Ran 189 tests in <elapsed>s
 
 OK
 <!-- END GENERATED suite-output -->
@@ -257,7 +256,7 @@ and a benign control that stays silent — 13/13, standard library only.
 It exits with status 0 iff every session meets its expectation.[^m-replay-exit]
 
 <!-- BEGIN GENERATED suite-count -->
-The shipped suite contains 180 tests. Keep new predicates narrow, add both firing and clean cases,
+The shipped suite contains 189 tests. Keep new predicates narrow, add both firing and clean cases,
 and exercise the shell entrypoint when changing hook wiring.
 <!-- END GENERATED suite-count -->
 

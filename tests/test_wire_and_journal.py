@@ -112,10 +112,9 @@ class TestTheFalseDeny(StateCase):
         self.assertEqual(code, 0)
         self.assertIn("ward.cert_verify_disabled", _reason(body))
 
-    def test_genuinely_unparseable_input_still_fails_closed(self):
-        """Ward's fail direction is unchanged: a fragment that really cannot be parsed still denies."""
+    def test_an_event_without_its_text_still_fails_closed(self):
         raw = (b'{"hook_event_name":"PreToolUse","tool_name":"Write","session_id":"w-syn",'
-               b'"cwd":"/tmp","tool_input":{"file_path":"/tmp/x.py","content":"def ((("}}')
+               b'"cwd":"/tmp","tool_input":{"file_path":"/tmp/x.py"}}')
         _code, body = _run(raw, self.state)
         self.assertIn("ward.cannot_evaluate", _reason(body))
 

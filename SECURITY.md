@@ -44,6 +44,15 @@ verdict.
 - `integrity_suppression_flag.indirect_env_name`: an environment-variable name assembled at runtime
   is not reconstructed and matched as an integrity suppression gate.
 
+Three more hold for all seven Python rows:
+
+- A `.py` file that is not valid Python after a change is not read. It cannot run like that, and the
+  change that makes it valid is judged by everything in the file.
+- Where the file or the text an edit replaces is not found, or the file is over 1 MiB, only the edit's own
+  text is read, and nothing if that is not Python by itself.
+- An edit that takes one weakened call out and puts another of the same kind in leaves as many as before,
+  and passes.
+
 ## Reproduce the check/use limit
 
 `tests/test_path_reliability.py` makes the check/use boundary cooperative and repeatable. For each
