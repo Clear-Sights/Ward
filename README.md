@@ -24,8 +24,8 @@ Ward sits before the act: the call is denied with a citation and a retry hint be
 
 <!-- BEGIN GENERATED quickstart-checks -->
 Ward is a Claude Code `PreToolUse` plugin: an ordered 11-row table of exact denials over the
-pending tool call. A match denies with a citation and a retry hint; anything else is a silent
-`{}`. No state, no history, and nothing configurable about what it denies.
+pending tool call. A match denies with a citation and a retry hint, and so does a
+change it cannot read; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.
 <!-- END GENERATED quickstart-checks -->
 
 Ward requires Python 3.11 or newer and has no Python package dependencies. Install it:
@@ -78,7 +78,7 @@ matching row wins.
 
 <!-- BEGIN GENERATED contiguous-checks -->
 The 7 rows from `ward.timing_unsafe_compare` through
-`ward.paramiko_host_key_weakened` parse only newly introduced Python in a `.py` mutation. The other
+`ward.paramiko_host_key_weakened` parse only newly introduced Python, in a `.py` file or a notebook code cell. The other
 4 use path text, serialized outbound payloads, or introduced-versus-removed mutation text.
 <!-- END GENERATED contiguous-checks -->
 
@@ -99,10 +99,6 @@ together. Otherwise it is ordinary English for the form of whatever is under dis
 context -- usually the noun beside it, as with a protocol shape below (one of the two JSON forms
 Ward emits) or a callable shape (a function's body and signature); sometimes the surrounding
 sentence, as with the bypass shapes [SECURITY.md](SECURITY.md) enumerates.
-
-Evaluate coverage here, not only in [Scope, precisely](#scope-precisely): NotebookEdit receives the
-`ward.forbidden_location` path check, but its cell text is **not** parsed by the seven
-introduced-Python rows.
 
 ## How dispatch works
 
@@ -196,9 +192,9 @@ here because a defeat that lives only in a module docstring persuades nobody who
 Ward is act-only. It evaluates the current pending `PreToolUse` event and keeps no state or history;
 it does not judge statements, sequences, intent, or post-execution outcomes.
 
-- Python inspection covers only introduced `.py` text: Write `content`, Edit `new_string`, and each
-  MultiEdit `new_string` independently. NotebookEdit receives the path check, but its cell text is
-  not parsed by the seven Python rows.
+- Python inspection covers only introduced text, in a `.py` file or a notebook's code cells: Write
+  `content`, Edit `new_string`, NotebookEdit `new_source`, and each MultiEdit `new_string`
+  independently.
 - The location row normalizes path text lexically. It does not resolve symlinks, inspect mounts, open
   the target, or provide filesystem confinement. Host-designated Claude plan storage is the row's
   sanctioned out-of-`cwd` case unless the path independently matches an earlier protected-location
@@ -238,7 +234,7 @@ OK
 ```
 
 <!-- BEGIN GENERATED replay-summary -->
-Beyond the unit suite, `python3 eval/replay.py` replays recorded sessions through the real
+Beyond the unit suite, `python3 eval/replay.py` replays authored sessions through the real
 dispatcher: 12 derailments — 11 for the 11 rows of the table and 1 for
 the `ward.cannot_evaluate` preflight that precedes it — each denied at the
 event where the session went wrong, and by the row that names it:

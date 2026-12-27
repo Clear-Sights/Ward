@@ -44,14 +44,14 @@ def generated() -> dict[str, str]:
     return {
         "quickstart-checks":
             f"Ward is a Claude Code `PreToolUse` plugin: an ordered {rows}-row table of exact denials over the\n"
-            "pending tool call. A match denies with a citation and a retry hint; anything else is a silent\n"
-            "`{}`. No state, no history, and nothing configurable about what it denies.",
+            "pending tool call. A match denies with a citation and a retry hint, and so does a\n"
+            "change it cannot read; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.",
         "checks-heading":
             f"The ordered `CHECKS` table in [plugin/ward/checks.py](plugin/ward/checks.py) contains these {rows} rows. The first\n"
             "matching row wins.",
         "contiguous-checks":
             f"The {contiguous} rows from `ward.timing_unsafe_compare` through\n"
-            "`ward.paramiko_host_key_weakened` parse only newly introduced Python in a `.py` mutation. The other\n"
+            "`ward.paramiko_host_key_weakened` parse only newly introduced Python, in a `.py` file or a notebook code cell. The other\n"
             f"{rows - contiguous} use path text, serialized outbound payloads, or introduced-versus-removed mutation text.",
         "dispatch-image":
             "<picture>\n"
@@ -69,7 +69,7 @@ def generated() -> dict[str, str]:
             f"Ran {tests} tests in <elapsed>s\n\n"
             "OK",
         "replay-summary":
-            "Beyond the unit suite, `python3 eval/replay.py` replays recorded sessions through the real\n"
+            "Beyond the unit suite, `python3 eval/replay.py` replays authored sessions through the real\n"
             f"dispatcher: {derailments} derailments — {tabled} for the {rows} rows of the table and "
             f"{len(off_table)} for\n"
             f"the {off_table_text} that precedes it — each denied at the\n"
