@@ -44,8 +44,8 @@ def generated() -> dict[str, str]:
     return {
         "quickstart-checks":
             f"Ward is a Claude Code `PreToolUse` plugin: an ordered {rows}-row table of exact denials over the\n"
-            "pending tool call. A match denies with a citation and a retry hint, and so does a\n"
-            "call that arrives without its path or text; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.",
+            "pending tool call. A match denies with its reason and a retry hint, and so does a\n"
+            "call that arrives without its path or text; anything else is a silent `{}`.",
         "checks-heading":
             f"The ordered `CHECKS` table in [plugin/ward/checks.py](plugin/ward/checks.py) contains these {rows} rows. The first\n"
             "matching row wins.",

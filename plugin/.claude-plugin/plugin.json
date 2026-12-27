@@ -1,7 +1,7 @@
 {
   "name": "ward",
-  "description": "11 exact, no-substitute PreToolUse hard denies for actions that are dangerous regardless of intent or honesty: weakened TLS/JWT/host-key verification, timing-unsafe secret comparison, protected-path writes, outbound secret leaks, verifier removal, integrity-suppression flags. Sibling to Makoto (statements) and Keel (sequences).",
-  "version": "1.2.1",
+  "description": "Stops an edit, before it runs, that switches off a certificate, token or host-key check, takes out a function named for checking, or writes outside the project, and a web or MCP call that carries a known kind of key. Does not read shell commands.",
+  "version": "1.2.2",
   "author": {"name": "Clear-Sights"},
   "homepage": "https://github.com/Clear-Sights/Ward",
   "repository": "https://github.com/Clear-Sights/Ward",

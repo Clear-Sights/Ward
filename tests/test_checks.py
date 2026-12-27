@@ -134,7 +134,7 @@ def _test_forbidden_location_fires_when_editing_credential_basename():
 
 
 def _test_forbidden_location_fires_when_notebook_edit_targets_credential_basename():
-    fired = evaluate(_pre("NotebookEdit", {"notebook_path": "/workspace/repo/.netrc"}))
+    fired = evaluate(_pre("NotebookEdit", {"notebook_path": "/workspace/repo/.netrc", "new_source": "x"}))
     _ck(fired is not None and fired[0] == "ward.forbidden_location")
 
 
@@ -582,6 +582,38 @@ def _test_a_disabled_check_that_was_there_is_not_held_against_the_edit():
     _ck(_edited(old, (old, "audit_enabled = False\nx = 2\n")) is None)
     fired = _edited(old, ("x = 1", "integrity_check = False"))
     _ck(fired is not None and fired[0] == "ward.self_mute_guard", fired)
+
+
+def _test_a_suppression_flag_that_was_there_is_not_held_against_the_edit():
+    old = "VERIFY_SKIP = True\nx = 1\n"
+    _ck(_edited(old, (old, "VERIFY_SKIP = True\nx = 2\n")) is None)
+    fired = _edited(old, (old, old + "AUDIT_SKIP = True\n"))
+    _ck(fired is not None and "AUDIT_SKIP" in fired[1], fired)
+
+
+def _test_a_number_that_starts_with_the_off_value_is_not_off():
+    _ck(evaluate(_write("check_interval = 0.5\n")) is None)
+    _ck(evaluate(_write("check_interval = 0\n")) is not None)
+
+
+def _test_a_notebook_cell_is_code_unless_the_call_says_markdown():
+    for kind, refused in (({}, True), ({"cell_type": "code"}, True), ({"cell_type": "markdown"}, False)):
+        for source in ("VERIFY_SKIP = True", "requests.get(u, verify=False)"):
+            fired = evaluate(_pre("NotebookEdit", {"notebook_path": "a.ipynb", "new_source": source, **kind}))
+            _ck((fired is not None) == refused, (kind, source))
+
+
+def _test_a_whole_file_write_by_relative_path_is_held_against_the_file():
+    with tempfile.TemporaryDirectory() as root:
+        Path(root, "auth.py").write_text("def verify_token(t):\n    return t\n")
+        fired = evaluate({**_write("x = 3\n", file_path="auth.py"), "cwd": root})
+    _ck(fired is not None and fired[0] == "ward.self_mute_guard", fired)
+
+
+def _test_every_file_tool_without_its_text_is_refused():
+    for tool, given in (("Write", {"file_path": "a.py"}), ("Edit", {"file_path": "a.py"}), ("NotebookEdit", {"notebook_path": "a.ipynb"})):
+        fired = evaluate(_pre(tool, given))
+        _ck(fired is not None and fired[0] == "ward.cannot_evaluate", tool)
 
 
 def _test_a_call_argument_named_check_is_not_a_check_switched_off():

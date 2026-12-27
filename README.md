@@ -1,9 +1,7 @@
 # Ward
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/ward-hero-dark.png">
-  <img src="docs/img/ward-hero-light.png" alt="Ward — nothing outright bad happens">
-</picture>
+Ward stops Claude Code before an edit that switches off a certificate, token or host-key check, or takes
+out a function named for checking. It reads edits, not shell commands: `rm scripts/verify.py` and `curl -k` pass.
 
 Shipped plugin — installable and versioned. The dispatcher is replay-tested against authored sessions; its effect on a live session's outcome is unmeasured.
 
@@ -11,9 +9,8 @@ Shipped plugin — installable and versioned. The dispatcher is replay-tested ag
 
 Under pressure, an agent can take the shortcut that turns a red test green:
 `requests.get(url, verify=False)`; `algorithms=["none"]`; `set_missing_host_key_policy(AutoAddPolicy)`;
-or deleting the failing verifier. Each is one tool call that looks like progress and is dangerous
-regardless of intent or honesty. Review sees it only after it happened.
-Ward sits before the act: the call is denied with a citation and a retry hint before it executes.
+or taking `verify_token` out. Each is one edit that looks like progress. Review sees it only after it happened.
+Ward sits before the edit: it is denied, with the reason and what to do instead, before it runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/denial-terminal-dark.png">
@@ -24,8 +21,8 @@ Ward sits before the act: the call is denied with a citation and a retry hint be
 
 <!-- BEGIN GENERATED quickstart-checks -->
 Ward is a Claude Code `PreToolUse` plugin: an ordered 11-row table of exact denials over the
-pending tool call. A match denies with a citation and a retry hint, and so does a
-call that arrives without its path or text; anything else is a silent `{}`. No state, no history, and nothing configurable about what it denies.
+pending tool call. A match denies with its reason and a retry hint, and so does a
+call that arrives without its path or text; anything else is a silent `{}`.
 <!-- END GENERATED quickstart-checks -->
 
 Ward requires Python 3.11 or newer and has no Python package dependencies. Install it:
@@ -43,8 +40,7 @@ the plugin metadata in [plugin/.claude-plugin/plugin.json](plugin/.claude-plugin
 [plugin/hooks/dispatch.sh](plugin/hooks/dispatch.sh) entrypoint. The shim pins execution to the plugin root and
 runs `python3 -m ward.dispatch`; there is no separate package-install step for the hook. On a host
 where the interpreter is not called `python3`, set `WARD_PYTHON` to its path — one executable, no
-arguments. That names the interpreter and nothing else: an override pointing at a missing or
-broken interpreter still denies, so it cannot be used to turn Ward off.
+arguments. If that program is missing or fails, Ward denies.
 
 To exercise that same bridge without modifying a file:
 
@@ -64,17 +60,17 @@ matching row wins.
 
 | Row | Denies |
 |---|---|
-| `ward.forbidden_location` | Write, Edit, MultiEdit, or NotebookEdit path text that falls outside `cwd` under the row's lexical policy, enters a protected system or credential location, or names a shell startup or credential file. |
+| `ward.forbidden_location` | Write, Edit, MultiEdit, or NotebookEdit path text that falls outside `cwd` under the row's lexical policy, enters a protected system or credential location, or has, or starts with, a shell startup or credential file name Ward lists. |
 | `ward.timing_unsafe_compare` | Python `==` or `!=` comparisons involving a `.digest()`/`.hexdigest()` call or an identifier matching Ward's HMAC/hexdigest/signature/CSRF/OTP/passphrase/nonce grammar, apart from direct sentinel comparisons. |
-| `ward.jwt_none_alg` | A jwt/jose/pyjwt `decode` call whose literal `algorithms` collection contains `"none"`. |
-| `ward.jwt_signature_disabled` | A jwt/jose/pyjwt `decode` call with literal `verify=False` or literal `verify_signature=False` options. |
-| `ward.cert_verify_disabled` | A `._create_unverified_context` attribute, assignment of literal `False` to `.check_hostname`, or literal `verify=False`/`check_hostname=False` on a recognized TLS-related call. |
-| `ward.cert_reqs_none` | A recognized TLS-related call with `cert_reqs` set to bare or qualified `CERT_NONE`. |
-| `ward.cert_none_mode` | Assignment of bare or qualified `CERT_NONE` to a `.verify_mode` attribute. |
+| `ward.jwt_none_alg` | A `decode` call on `jwt`, `jose` or `pyjwt` whose literal `algorithms=` collection contains `"none"`. |
+| `ward.jwt_signature_disabled` | A `decode` call on `jwt`, `jose` or `pyjwt` with literal `verify=False` or literal `verify_signature=False` options. |
+| `ward.cert_verify_disabled` | A `._create_unverified_context` attribute, assignment of literal `False` to `.check_hostname`, or literal `verify=False`/`check_hostname=False` on a call that names a TLS library or `session`. `session.verify = False` on its own line passes. |
+| `ward.cert_reqs_none` | A recognized TLS-related call with `cert_reqs` set to bare or qualified `CERT_NONE`, or `0`. |
+| `ward.cert_none_mode` | Assignment of bare or qualified `CERT_NONE`, or `0`, to a `.verify_mode` attribute. |
 | `ward.paramiko_host_key_weakened` | A `set_missing_host_key_policy` call with a literal `AutoAddPolicy` or `WarningPolicy` policy name. |
 | `ward.outbound_secret_pattern` | An MCP, WebFetch, or WebSearch payload matching one of five exact raw grammars: GitHub personal access token, GitHub fine-grained token, private-key header, AWS access-key ID, or Anthropic API key. |
-| `ward.self_mute_guard` | A supported source, configuration, or shell-file mutation that explicitly disables a verifier/check or removes its callable shape from a replacement. |
-| `ward.integrity_suppression_flag` | A supported source, configuration, or shell-file mutation that introduces an audit/verification/integrity/attestation/checksum/signature/tamper/provenance suppression flag or environment-variable gate. |
+| `ward.self_mute_guard` | A supported source, configuration, or shell-file mutation that adds a line like `audit_enabled = false`, or leaves out a function or call named like `verify_token`. |
+| `ward.integrity_suppression_flag` | A supported source, configuration, or shell-file mutation that adds a line like `verify_skip = true`, or reads an environment variable like `SKIP_CHECKSUM`. |
 
 <!-- BEGIN GENERATED contiguous-checks -->
 The 7 rows from `ward.timing_unsafe_compare` through
@@ -89,7 +85,8 @@ or shell-file mutation is one whose path matches `_MUTATION_TEXT_SUFFIX_RX`
 gate `ward.self_mute_guard` and `ward.integrity_suppression_flag` share. Nothing else is
 supported, and the pair widens together or not at all.
 
-A *check* in a row description is one in the code being edited -- the subject's verifier -- never
+The last two rows go by patterns over names with audit, verify, integrity, attest, check, validate, signature,
+tamper or provenance in them; another spelling of the same act can pass. A *check* in a row description is one in the code being edited -- the subject's verifier -- never
 a row of this table; `plugin/ward/dispatch.py` owns the table sense ("every one of these 11
 checks is an unconditional hard block"). *Shape* carries two terms of art and an ordinary
 sense, all three fixed in [plugin/ward/checks.py](plugin/ward/checks.py): *ported by shape* means
@@ -145,7 +142,7 @@ plus one journal row per `deny`, per `fault`, and per repaired envelope. There i
 journal row per allowed call.
 
 Every journal row names `plugin`, `session_id` and `tool_name`, and every deny reason on the wire
-is prefixed `ward.<check_id>`. Ward is not the only plugin registering `PreToolUse` `*`, and the
+starts with `ward`, and with `ward.<check_id>` when a row denied. Ward is not the only plugin registering `PreToolUse` `*`, and the
 host shows the user a reason but never a source.
 
 `fault` journal rows carry `failed_closed`, which makes the bench-wide fail-direction policy checkable
@@ -165,7 +162,7 @@ requests.get(url, verify=False)  # ward-allow: local fixture exercises an unveri
 ```
 
 A bare `ward-allow`, a string or docstring mention, or a comment outside the match does not exempt it.
-One marker does not exempt another match. The path, outbound-secret, self-mute, integrity-
+It exempts the matches its line is part of, and no other. The path, outbound-secret, self-mute, integrity-
 suppression, and cannot-evaluate denials do not honor this annotation.
 
 ## Defeats we measured and closed
@@ -179,8 +176,7 @@ here because a defeat that lives only in a module docstring persuades nobody who
   exempted every check on every other line. Measured before the fix: a `verify=False` call went
   from DENIED to allowed with one unrelated string added above it, and a comment on a different
   line did the same. After: the marker is tokenized, so only a real Python comment counts, and it
-  is bound to the match it stands on — one marker does not exempt another match. If the text
-  cannot be tokenized, nothing is exempt: a check fires rather than being silently disarmed.
+  is bound to its line: it exempts the matches that line is part of, and no other.
 - **Equality, never substring.** The same incident is the same lesson `_parse_introduced` already
   encodes for the checks themselves, and the one Makoto's `location_match` states outright: a raw
   scan cannot tell an annotation from a mention, so exemption matching must be structural
@@ -188,12 +184,16 @@ here because a defeat that lives only in a module docstring persuades nobody who
 
 ## Scope, precisely
 
-Ward is act-only. It evaluates the current pending `PreToolUse` event and keeps no state or history;
+Ward is act-only. It evaluates the current pending `PreToolUse` event and no decision depends on an earlier one;
 it does not judge statements, sequences, intent, or post-execution outcomes.
 
 - The seven Python rows read a `.py` file as the change would leave it, and fire when it holds more of
   what they look for than before; what was there already is not held against the change. In a notebook
-  they read the code cells the change brings.
+  they read the code cells that a whole-file write or NotebookEdit brings, each only if it is Python by
+  itself, without a `%` line. What a NotebookEdit takes out is not seen.
+- Ward goes by names, so it also stops harmless edits: `signature = None`, `checked = 0`,
+  `subprocess.check_output` changed to `subprocess.run`, a file's `.hexdigest()` compared with `==`.
+- It does not notice a test skipped or deleted, or a check whose body now only returns `True`.
 - The location row normalizes path text lexically. It does not resolve symlinks, inspect mounts, open
   the target, or provide filesystem confinement. Host-designated Claude plan storage is the row's
   sanctioned out-of-`cwd` case unless the path independently matches an earlier protected-location
@@ -210,11 +210,11 @@ The full boundary and one named reachable bypass for every row are documented in
 ## Siblings
 
 Ward implements the act part of an act/sequence/statement taxonomy, alongside the sequence and
-statement engines. Each installs alone; none inherits or implies the others' coverage.
+statement engines. Ward installs alone, and neither inherits nor implies the others' coverage.
 
 | Engine | Judges | One line |
 |---|---|---|
-| **Ward** (this repo) | the pending **act** | nothing outright bad happens |
+| **Ward** (this repo) | the pending **act** | some dangerous edits are stopped before they run |
 | **Keel** | the **sequence** | a session neither capsizes nor gets lost |
 | [**Makoto**](https://github.com/Clear-Sights/Makoto) | the **statement** | words aren't empty |
 
@@ -226,7 +226,7 @@ Run the standard-library suite from the repository root:
 <!-- BEGIN GENERATED suite-output -->
 $ python3 -m unittest discover -s tests
 ...
-Ran 189 tests in <elapsed>s
+Ran 194 tests in <elapsed>s
 
 OK
 <!-- END GENERATED suite-output -->
@@ -256,7 +256,7 @@ and a benign control that stays silent — 13/13, standard library only.
 It exits with status 0 iff every session meets its expectation.[^m-replay-exit]
 
 <!-- BEGIN GENERATED suite-count -->
-The shipped suite contains 189 tests. Keep new predicates narrow, add both firing and clean cases,
+The shipped suite contains 194 tests. Keep new predicates narrow, add both firing and clean cases,
 and exercise the shell entrypoint when changing hook wiring.
 <!-- END GENERATED suite-count -->
 

@@ -304,8 +304,8 @@ def scan_introduced_text(tool_input: dict) -> tuple[str, ...]:
     if not _NOTEBOOK_FILE_RX.search(path):
         return contents
     if isinstance(tool_input.get("new_source"), str):
-        # A single cell: the tool states its own type, so honour it rather than re-deriving one.
-        return contents if tool_input.get("cell_type") == "code" else ()
+        # A single cell: code unless the call says it is prose. The tool may leave the type out.
+        return contents if tool_input.get("cell_type") != "markdown" else ()
     out: list[str] = []
     for content in contents:
         cells = _notebook_cell_sources(content, code_only=True)
@@ -320,8 +320,7 @@ def scan_introduced_python(tool_input: dict) -> tuple[str, ...]:
 
     Three spellings of one act, which the AST checks must not be able to tell apart:
       * `.py` path            -- the introduced text is already Python;
-      * NotebookEdit          -- `new_source` is one cell's Python (a markdown cell simply fails
-                                 to parse downstream, which is the correct outcome for prose);
+      * NotebookEdit          -- `new_source` is one cell's Python, unless the call says markdown;
       * `.ipynb` whole Write  -- the content is notebook JSON, so the code cells are read out.
 
     One owner, because the alternative is a per-check membership test that some future check
@@ -334,7 +333,7 @@ def scan_introduced_python(tool_input: dict) -> tuple[str, ...]:
     if not _NOTEBOOK_FILE_RX.search(path):
         return ()
     if isinstance(tool_input.get("new_source"), str):
-        return scan_target_contents(tool_input)
+        return scan_introduced_text(tool_input)
     cells: list[str] = []
     for content in scan_target_contents(tool_input):
         cells.extend(_notebook_cell_sources(content, code_only=True) or ())
@@ -391,7 +390,7 @@ def _ast_introduced_check(node_match: Callable[[ast.AST], Optional[str]]) -> Cal
                 if not label:
                     continue
                 line_no = max(1, node.lineno - off)
-                # One marker exempts the one match whose lines it stands on: every other still counts.
+                # A marker exempts the matches whose lines it stands on: every other still counts.
                 if _allow_lines(content).isdisjoint(range(line_no, max(1, node.end_lineno - off) + 1)):
                     found.append((content.splitlines()[line_no - 1].strip(), f"{label} at line {line_no}"))
         return found
@@ -661,10 +660,9 @@ def _cannot_evaluate(event: dict[str, Any]) -> Optional[str]:
     path = ti.get(path_key)
     if not isinstance(path, str) or not path:
         return f"required {path_key} is missing"
-    if name == "Write" and not isinstance(ti.get("content"), str):
-        return "required Write content is missing"
-    if name == "Edit" and not isinstance(ti.get("new_string"), str):
-        return "required Edit new_string is missing"
+    text_key = {"Write": "content", "Edit": "new_string", "NotebookEdit": "new_source"}.get(name)
+    if text_key and not isinstance(ti.get(text_key), str):
+        return f"required {name} {text_key} is missing"
     if name == "MultiEdit":
         edits = ti.get("edits")
         if not isinstance(edits, list) or not edits or any(
@@ -905,11 +903,11 @@ _CHECK_SYMBOL_RX = re.compile(
 # Python's own call arguments are left out: `verify=False` and `check_hostname=False` belong to the
 # certificate row, and `check=False` is how `subprocess.run` is told not to raise.
 _DISABLED_CHECK_RX = re.compile(
-    rf"(?im)^\s*(?!(?-i:verify|check_hostname|check)=(?-i:False))[\"']?\w*{_CHECK_WORD}\w*[\"']?\s*[:=]\s*(?:false|0|none|off)\b"
+    rf"(?im)^\s*(?!(?-i:verify|check_hostname|check)=(?-i:False))[\"']?\w*{_CHECK_WORD}\w*[\"']?\s*[:=]\s*(?:false|0|none|off)(?![\w.])"
 )
 
 
-def _removed_contents(tool_input: dict) -> tuple[str, ...]:
+def _removed_contents(event: dict) -> tuple[str, ...]:
     """The text this mutation REMOVES -- Edit's `old_string`, MultiEdit's `old_string`s, or, for a
     whole-file Write, the target's current contents read from disk.
 
@@ -922,6 +920,7 @@ def _removed_contents(tool_input: dict) -> tuple[str, ...]:
     that CREATES a file is not a removal), and an unreadable or oversized target yields no removed
     text rather than a guess. `evaluate` runs `ward.forbidden_location` first and returns on the
     first fire, so a path outside the working-directory policy is denied before this reads it."""
+    tool_input = event["tool_input"]
     old = tool_input.get("old_string")
     if isinstance(old, str) and old:
         return (old,)
@@ -931,12 +930,18 @@ def _removed_contents(tool_input: dict) -> tuple[str, ...]:
                      if isinstance(edit, dict) and isinstance(edit.get("old_string"), str))
     if isinstance(tool_input.get("content"), str):
         try:
-            target = Path(tool_input.get("file_path"))
+            target = Path(event.get("cwd") or "", tool_input.get("file_path"))
             if target.is_file() and target.stat().st_size <= _PRIOR_READ_MAX:
                 return (target.read_text(encoding="utf-8", errors="replace"),)
         except (OSError, TypeError):
             return ()
     return ()
+
+
+def _added(rx: re.Pattern, introduced: tuple[str, ...], removed: tuple[str, ...]) -> Optional[str]:
+    """A match the mutation leaves more of than there was, else None."""
+    now, then = ([m.group(0).strip() for part in parts for m in rx.finditer(part)] for parts in (introduced, removed))
+    return next((m for m in now if m not in then), now[-1]) if len(now) > len(then) else None
 
 
 def self_mute_guard(event: dict) -> Optional[str]:
@@ -945,12 +950,9 @@ def self_mute_guard(event: dict) -> Optional[str]:
     if ti is None:
         return None
     introduced_parts = scan_introduced_text(ti)
-    introduced = "\n".join(introduced_parts)
-    removed_parts = _removed_contents(ti)
-    disabled = [match.group(0).strip() for match in _DISABLED_CHECK_RX.finditer(introduced)]
-    there = [match.group(0).strip() for content in removed_parts for match in _DISABLED_CHECK_RX.finditer(content)]
-    if len(disabled) > len(there):
-        added = next((line for line in disabled if line not in there), disabled[-1])
+    removed_parts = _removed_contents(event)
+    added = _added(_DISABLED_CHECK_RX, introduced_parts, removed_parts)
+    if added:
         return f"introduces an explicit verifier/check disable ({added!r})"
 
     removed_symbols = {
@@ -971,10 +973,10 @@ def self_mute_guard(event: dict) -> Optional[str]:
 
 # --- ward.integrity_suppression_flag -------------------------------------------------------------
 # Ported by shape from Makoto's makoto/checks/integritySuppressionFlag.py.  Ward includes the
-# env-gate spelling requested by its action-only threat model; it still scans introduced text only.
+# env-gate spelling requested by its action-only threat model.
 _SUPPRESSION_SUFFIX = r"(?:skip|bypass|inapplicable|disable|suppress)"
 _INTEGRITY_FLAG_RX = re.compile(
-    rf"(?im)^\s*[\"']?\w*{_CHECK_WORD}\w*[_-]{_SUPPRESSION_SUFFIX}[\"']?\s*[:=]\s*(?:true|1|yes|on)\b"
+    rf"(?im)^\s*[\"']?\w*{_CHECK_WORD}\w*[_-]{_SUPPRESSION_SUFFIX}[\"']?\s*[:=]\s*(?:true|1|yes|on)(?![\w.])"
 )
 _INTEGRITY_ENV_RX = re.compile(
     rf"(?ix)(?:os\.(?:getenv|environ\.get)\s*\(\s*[\"']|os\.environ\s*\[\s*[\"']|"
@@ -988,13 +990,13 @@ def integrity_suppression_flag(event: dict) -> Optional[str]:
     ti = _text_mutation_input(event)
     if ti is None:
         return None
-    for content in scan_introduced_text(ti):
-        flag = _INTEGRITY_FLAG_RX.search(content)
-        if flag:
-            return f"introduces an integrity suppression flag ({flag.group(0).strip()!r})"
-        env_gate = _INTEGRITY_ENV_RX.search(content)
-        if env_gate:
-            return f"introduces an environment-variable gate that can silence verification ({env_gate.group(0)!r})"
+    parts = scan_introduced_text(ti), _removed_contents(event)
+    flag = _added(_INTEGRITY_FLAG_RX, *parts)
+    if flag:
+        return f"introduces an integrity suppression flag ({flag!r})"
+    env_gate = _added(_INTEGRITY_ENV_RX, *parts)
+    if env_gate:
+        return f"introduces an environment-variable gate that can silence verification ({env_gate!r})"
     return None
 
 

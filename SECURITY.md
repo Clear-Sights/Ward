@@ -11,7 +11,7 @@ Ward is **not a filesystem confinement boundary or reference monitor**:
 - `forbidden_location` lexically normalizes the path string and compares it with the event's `cwd`.
   It does not resolve symlinks, inspect mounts, or open the target.
 - The writer resolves the pathname separately after Ward returns, when filesystem state may differ.
-- Other write routes and kernel filesystem operations are outside this row.
+- Other write routes and kernel filesystem operations are outside this row. No row reads a shell command.
 
 An allowed event therefore does not prove that the later write will land inside `cwd`.
 

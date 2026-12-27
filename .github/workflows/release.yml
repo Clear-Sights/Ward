@@ -131,5 +131,7 @@ jobs:
           git push origin "$TAG"
           gh release create "$TAG" \
             --title "$TAG" \
-            --notes "Stateless PreToolUse deny table: ${{ steps.gates.outputs.rows }} predicate rows plus a cannot-evaluate preflight, every denial cited and carrying a retry hint. Verified at release time: the ${{ steps.gates.outputs.ran }}-test suite and the ${{ steps.gates.outputs.replay_passed }}/${{ steps.gates.outputs.replay_sessions }} corpus replay (\`python3 eval/replay.py\`). Install from \`ward-$VERSION.zip\` — it carries the dispatcher, hooks, and manifests only; the eval corpus and tests live in the repository, not the release bundle." \
+            --notes "${{ steps.gates.outputs.rows }} rows plus a cannot-evaluate preflight, every denial with its reason and a retry hint. Verified at release time: the ${{ steps.gates.outputs.ran }}-test suite and the ${{ steps.gates.outputs.replay_passed }}/${{ steps.gates.outputs.replay_sessions }} corpus replay (\`python3 eval/replay.py\`). Install from \`ward-$VERSION.zip\` — it carries the dispatcher, hooks, and manifests only; the eval corpus and tests live in the repository, not the release bundle.
+
+          $(git log -1 --format=%b)" \
             "ward-$VERSION.zip"

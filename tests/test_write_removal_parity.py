@@ -91,7 +91,8 @@ class WriteAndEditReachTheSameVerdict(unittest.TestCase):
         from ward import checks
         original = checks._removed_contents
 
-        def payload_only(tool_input: dict) -> tuple[str, ...]:
+        def payload_only(event: dict) -> tuple[str, ...]:
+            tool_input = event["tool_input"]
             old = tool_input.get("old_string")
             if isinstance(old, str) and old:
                 return (old,)
